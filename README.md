@@ -39,6 +39,20 @@ Menvane watches your coding-agent sessions and turns each task into an episode: 
 
 Menvane does not bundle a model. A local runner such as `llama.cpp` keeps everything on your machine; a remote provider works too.
 
+### Embedding model: EmbeddingGemma 2
+
+Menvane is tuned for **EmbeddingGemma 2**. Its default task prefixes (`embedding_prefixes.*`) follow the format that model expects: `task: search result | query: ` for queries and `title: {title} | text: {text}` for documents. With llama.cpp, serve it with embeddings enabled:
+
+```bash
+llama-server -m <path-to-embeddinggemma-2.gguf> --embedding --port 8081
+```
+
+Then set `embeddings.base_url = http://127.0.0.1:8081` and `embeddings.model = embeddinggemma-2`.
+
+- **Another model?** Adjust or clear the prefixes in Settings to match its format, or recall quality drops.
+- **Changing the model later** invalidates the stored vectors; episodes must be indexed again.
+- Each request fits the model's 2,048-token slot: Menvane caps the text at 6,000 characters and retries shorter on HTTP 400.
+
 ### 1. Build and install
 
 ```bash

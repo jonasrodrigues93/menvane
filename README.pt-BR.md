@@ -39,6 +39,20 @@ O Menvane acompanha suas sessões com agentes de código e transforma cada taref
 
 O Menvane não inclui modelo. Um executor local como o `llama.cpp` mantém tudo na sua máquina; um provedor remoto também funciona.
 
+### Modelo de embeddings: EmbeddingGemma 2
+
+O Menvane é ajustado para o **EmbeddingGemma 2**. Os prefixos de tarefa padrão (`embedding_prefixes.*`) seguem o formato que esse modelo espera: `task: search result | query: ` para consultas e `title: {title} | text: {text}` para documentos. Com o llama.cpp, sirva-o com embeddings habilitados:
+
+```bash
+llama-server -m <caminho-do-embeddinggemma-2.gguf> --embedding --port 8081
+```
+
+Depois defina `embeddings.base_url = http://127.0.0.1:8081` e `embeddings.model = embeddinggemma-2`.
+
+- **Outro modelo?** Ajuste ou limpe os prefixos em Settings conforme o formato dele, ou a qualidade da recuperação cai.
+- **Trocar o modelo depois** invalida os vetores gravados; os episódios precisam ser indexados de novo.
+- Cada requisição cabe no slot de 2.048 tokens do modelo: o Menvane corta o texto em 6.000 caracteres e tenta de novo mais curto em caso de HTTP 400.
+
 ### 1. Compilar e instalar
 
 ```bash
