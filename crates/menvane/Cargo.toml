@@ -1,0 +1,34 @@
+[package]
+name = "menvane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Episódios de sessões de agentes de código"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "menvane"
+path = "src/main.rs"
+
+[dependencies]
+menvane-core = { workspace = true }
+menvane-store = { workspace = true }
+menvane-gateway = { workspace = true }
+menvane-engine = { workspace = true }
+menvane-adapters = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+toml = { workspace = true }
+clap = { workspace = true }
+tiny_http = { workspace = true }
+regex = "1"
+globset = "0.4"
+
+[dev-dependencies]
+rusqlite = { workspace = true }
+tempfile = { workspace = true }
+ureq = { workspace = true }
