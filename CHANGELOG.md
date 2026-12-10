@@ -7,6 +7,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Added
 
 - Command outputs sent to episode extraction are capped at 10 lines, preserving the beginning and end with an omission marker.
+- Model endpoints accept `paths` and `headers`, for APIs with the OpenAI-compatible contract at another address or with another authentication header (corporate gateways, Azure OpenAI).
 - The activity page lists the calls agents make to the MCP tools (`search_episodes`, `get_episode`, `open_turn`), with the client and the `Mcp-Session-Id` when the client sends one.
 
 ### Fixed

@@ -8,7 +8,7 @@ The **Settings** screen allows configuring Menvane directly from the web interfa
 
 | Section | Route | Content |
 |---|---|---|
-| **Models** | `#/settings/models` | Embedding and chat endpoints: URLs, model identifiers, API keys, timeout, concurrency, retries, `chat.response_format` (chat only), JSON `extra_body` for each endpoint, the task prefixes `search_result` and `document`, and a **Check connection** button per endpoint. |
+| **Models** | `#/settings/models` | Embedding and chat endpoints: URLs, model identifiers, API keys, timeout, concurrency, retries, `chat.response_format` (chat only), JSON `extra_body`, `paths` and `headers` for each endpoint, the task prefixes `search_result` and `document`, and a **Check connection** button per endpoint. |
 | **Agents** | `#/settings/agents` | Connect and disconnect coding agents (hooks and HTTP MCP server registration, with independent status indicators), data directories, captured event types, ignored input prefixes (`capture.ignored_user_input_prefixes`), ignored projects, capture markers, redaction patterns, and the limits for tool output and capture hooks. |
 | **Pipeline** | `#/settings/pipeline` | Master switch `pipeline.enabled`, the extraction switch `extraction.enabled` (it covers the chain, extraction and indexing stages), concurrency, poll and retry intervals, priorities, max attempts, `daemon.sqlite_busy_timeout_ms`, and `turns.inactivity_secs`. |
 | **Extraction** | `#/settings/extraction` | Max input characters (`extraction.max_input_chars`) and tool output cap (`extraction.tool_output_cap_chars`). |
@@ -60,7 +60,7 @@ Every change applies on the fly; there is no restart banner. The running daemon 
 | `/api/config/<section>` | `PUT` | Updates fields specific to a single section. |
 | `/api/prompts` | `GET` | Lists the prompts with their effective text, bundled default and whether they are customized. |
 | `/api/prompts/<name>` | `GET` / `PUT` / `DELETE` | Reads, customizes or (`DELETE`) restores the default of a prompt (`chain`, `extraction`, `delivery_episodes`, `delivery_related`). |
-| `/api/models/check` | `POST` | Validates model endpoints using model listing (`/v1/models`) without invoking inference. |
+| `/api/models/check` | `POST` | Validates model endpoints using model listing (`/v1/models`, or `paths.models`) without invoking inference. |
 
 ---
 

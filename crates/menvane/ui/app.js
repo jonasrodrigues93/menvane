@@ -2368,6 +2368,10 @@ const HELP = {
   'chat.response_format': ['Formato da resposta estruturada', 'json_schema restringe a geração ao schema de cada chamada (campos, tipos e valores permitidos, via gramática do llama.cpp); json_object garante apenas JSON válido.'],
   'chat.extra_body': ['Corpo extra (JSON)', 'Objeto mesclado aos campos de primeiro nível do corpo de /v1/chat/completions (ex.: temperature, chat_template_kwargs). Não pode sobrescrever model, input, messages nem response_format.'],
   'embeddings.extra_body': ['Corpo extra (JSON)', 'Objeto mesclado aos campos de primeiro nível do corpo de /v1/embeddings, para opções do servidor. Não pode sobrescrever model, input, messages nem response_format.'],
+  'embeddings.paths': ['Caminhos (JSON)', 'Para APIs compatíveis em outro caminho. Chaves: embeddings e models. Um valor iniciado por / é somado à URL base; uma URL http(s):// é usada como está; {model} vira o modelo. models vazio desativa a verificação de conexão. Ex.: {"embeddings": "/api/llm/v2/embeddings"}.'],
+  'embeddings.headers': ['Headers (JSON)', 'Headers HTTP extras. {api_key} no valor vira a chave de API e substitui o Authorization: Bearer padrão. Ex.: {"api-key": "{api_key}"}. Não coloque segredos aqui: use {api_key}.'],
+  'chat.paths': ['Caminhos (JSON)', 'Para APIs compatíveis em outro caminho. Chaves: chat e models. Um valor iniciado por / é somado à URL base; uma URL http(s):// é usada como está; {model} vira o modelo. models vazio desativa a verificação de conexão. Ex. (Azure): {"chat": "/openai/deployments/{model}/chat/completions?api-version=2024-10-21", "models": ""}.'],
+  'chat.headers': ['Headers (JSON)', 'Headers HTTP extras. {api_key} no valor vira a chave de API e substitui o Authorization: Bearer padrão. Ex. (Azure): {"api-key": "{api_key}"}. Não coloque segredos aqui: use {api_key}.'],
   'capture.claude_code_path': ['Diretório do Claude Code'],
   'capture.codex_path': ['Diretório do Codex'],
   'capture.opencode_path': ['Diretório do opencode'],
@@ -2958,7 +2962,7 @@ class SettingsPage {
       const keyNote = h('p', { class: 'note' });
       this.refreshers.push(() => {
         removeBtn.textContent = this.removeKey[ep] ? 'Desfazer remoção' : 'Remover chave';
-        keyNote.textContent = this.removeKey[ep] ? 'A chave salva será apagada ao salvar.' : keyState ? 'Há uma chave salva. Ela nunca é exibida; digite outra para substituí-la.' : 'Enviada como Authorization: Bearer. Só é gravada no banco de dados do Menvane.';
+        keyNote.textContent = this.removeKey[ep] ? 'A chave salva será apagada ao salvar.' : keyState ? 'Há uma chave salva. Ela nunca é exibida; digite outra para substituí-la.' : 'Enviada como Authorization: Bearer, ou no header que usar {api_key}. Só é gravada no banco de dados do Menvane.';
       });
       const checkBtn = h('button', {
         class: 'btn accent', type: 'button', text: 'Verificar conexão',
@@ -2978,8 +2982,10 @@ class SettingsPage {
         ),
         ep === 'chat' ? this.field('chat.response_format', this.selectControl('chat.response_format')) : null,
         this.field(`${ep}.extra_body`, this.jsonControl(`${ep}.extra_body`), { wide: true }),
+        this.field(`${ep}.paths`, this.jsonControl(`${ep}.paths`), { wide: true }),
+        this.field(`${ep}.headers`, this.jsonControl(`${ep}.headers`), { wide: true }),
         h('div', { class: 'cfg-check' },
-          h('div', { class: 'cfg-check-row' }, checkBtn, h('span', { class: 'note', text: 'Usa os valores do formulário (mesmo sem salvar). Só consulta GET /v1/models; nenhuma inferência é executada.' })),
+          h('div', { class: 'cfg-check-row' }, checkBtn, h('span', { class: 'note', text: 'Usa os valores do formulário (mesmo sem salvar). Só consulta a listagem de modelos (GET /v1/models ou paths.models); nenhuma inferência é executada.' })),
           status),
       );
     };
@@ -3020,7 +3026,7 @@ class SettingsPage {
     try {
       const res = await post('/api/models/check', {
         endpoint: ep,
-        draft: { base_url: draftEp.base_url, model: draftEp.model, timeout_ms: draftEp.timeout_ms, api_key: this.keys[ep], clear_key: this.removeKey[ep] },
+        draft: { base_url: draftEp.base_url, model: draftEp.model, timeout_ms: draftEp.timeout_ms, paths: draftEp.paths, headers: draftEp.headers, api_key: this.keys[ep], clear_key: this.removeKey[ep] },
       });
       this.checks[ep] = res[ep];
     } catch (e) {

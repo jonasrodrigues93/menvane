@@ -182,7 +182,7 @@ pub fn reset_prompt(paths: &Paths, name: &str) -> Result<()> {
 // Field metadata
 
 fn is_free_map(path: &str) -> bool {
-    path.ends_with(".extra_body")
+    path.ends_with(".extra_body") || path.ends_with(".paths") || path.ends_with(".headers")
 }
 
 /// (min, max, step) in the unit of the field.

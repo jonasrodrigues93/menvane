@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -39,6 +40,13 @@ pub struct ModelConfig {
     pub retry_delay_ms: u64,
     /// Extra top-level fields merged into every request body of this endpoint.
     pub extra_body: serde_json::Map<String, Value>,
+    /// Request paths that replace the OpenAI-compatible defaults, by operation (`embeddings` or `chat`, and
+    /// `models`). A path starting with `/` is appended to `base_url`; an `http(s)://` URL is used as is; `{model}`
+    /// is replaced by the model. An empty `models` path turns the connection check off.
+    pub paths: BTreeMap<String, String>,
+    /// Extra HTTP headers sent with every request. `{api_key}` in a value is replaced by the key; then, as when
+    /// `Authorization` is set here, the default `Authorization: Bearer` header is not sent.
+    pub headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_format: Option<String>,
 }
@@ -53,6 +61,8 @@ impl Default for ModelConfig {
             retries: 2,
             retry_delay_ms: 500,
             extra_body: serde_json::Map::new(),
+            paths: BTreeMap::new(),
+            headers: BTreeMap::new(),
             response_format: None,
         }
     }
@@ -83,8 +93,75 @@ impl ModelConfig {
         if !self.base_url.is_empty() && (self.timeout_ms == 0 || self.concurrency == 0) {
             bail!("{name}: timeout_ms e concurrency devem ser maiores que zero");
         }
+        let own = if name == "chat" { "chat" } else { "embeddings" };
+        for (operation, path) in &self.paths {
+            if operation != own && operation != "models" {
+                bail!("{name}.paths: operação desconhecida {operation:?} (use {own} ou models)");
+            }
+            if path.is_empty() {
+                if operation == own {
+                    bail!("{name}.paths.{own} não pode ficar vazio");
+                }
+                continue;
+            }
+            if !(path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://")) {
+                bail!("{name}.paths.{operation} deve começar com / ou com http:// ou https://");
+            }
+            if path.chars().any(char::is_whitespace) {
+                bail!("{name}.paths.{operation} não pode conter espaços");
+            }
+        }
+        for (header, value) in &self.headers {
+            let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+            if header.is_empty() || !header.bytes().all(token) {
+                bail!("{name}.headers: nome de header inválido {header:?}");
+            }
+            if value.contains(['\r', '\n']) {
+                bail!("{name}.headers.{header} não pode conter quebras de linha");
+            }
+        }
         Ok(())
     }
+
+    /// URL of a transport path (`embeddings`, `chat/completions` or `models`), or `None` when `paths` turns it
+    /// off.
+    pub fn url(&self, path: &str) -> Option<String> {
+        let base = self.base_url.trim_end_matches('/');
+        let operation = if path == "chat/completions" { "chat" } else { path };
+        match self.paths.get(operation) {
+            None => Some(format!("{base}/v1/{path}")),
+            Some(custom) if custom.is_empty() => None,
+            Some(custom) => {
+                let custom = custom.replace("{model}", &self.model);
+                Some(if custom.starts_with('/') { format!("{base}{custom}") } else { custom })
+            }
+        }
+    }
+
+    /// Headers sent with every request: `headers`, plus `Authorization: Bearer` when a key is set and no header
+    /// takes it.
+    pub fn request_headers(&self) -> Vec<(String, String)> {
+        let custom_auth = self
+            .headers
+            .iter()
+            .any(|(name, value)| value.contains("{api_key}") || name.eq_ignore_ascii_case("authorization"));
+        let mut out: Vec<(String, String)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| (name.clone(), value.replace("{api_key}", &self.api_key)))
+            .collect();
+        if !custom_auth && !self.api_key.is_empty() {
+            out.push(("Authorization".into(), format!("Bearer {}", self.api_key)));
+        }
+        out
+    }
+}
+
+fn with_headers<B>(mut request: ureq::RequestBuilder<B>, config: &ModelConfig) -> ureq::RequestBuilder<B> {
+    for (name, value) in config.request_headers() {
+        request = request.header(name, value);
+    }
+    request
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -207,13 +284,8 @@ impl Transport for HttpTransport {
             .timeout_global(Some(Duration::from_millis(config.timeout_ms)))
             .build()
             .new_agent();
-        let url = format!("{}/v1/{path}", config.base_url.trim_end_matches('/'));
-        let request = agent.get(&url);
-        let request = if config.api_key.is_empty() {
-            request
-        } else {
-            request.header("Authorization", &format!("Bearer {}", config.api_key))
-        };
+        let url = config.url(path).ok_or_else(|| anyhow!("{path}: desativado em paths"))?;
+        let request = with_headers(agent.get(&url), config);
         let mut response =
             request.call().with_context(|| format!("endpoint {url} indisponível ou recusou a consulta"))?;
         response.body_mut().read_json().with_context(|| format!("JSON inválido de {url}"))
@@ -224,13 +296,8 @@ impl Transport for HttpTransport {
             .timeout_global(Some(Duration::from_millis(config.timeout_ms)))
             .build()
             .new_agent();
-        let url = format!("{}/v1/{path}", config.base_url.trim_end_matches('/'));
-        let request = agent.post(&url);
-        let request = if config.api_key.is_empty() {
-            request
-        } else {
-            request.header("Authorization", &format!("Bearer {}", config.api_key))
-        };
+        let url = config.url(path).ok_or_else(|| anyhow!("{path}: desativado em paths"))?;
+        let request = with_headers(agent.post(&url), config);
         let mut response =
             request.send_json(body).with_context(|| format!("endpoint {url} indisponível ou recusou a chamada"))?;
         let status = response.status();
@@ -357,6 +424,7 @@ impl Gateway {
         prefixes.validate()?;
         let current = self.settings();
         if current.chat.base_url != chat.base_url
+            || current.chat.paths != chat.paths
             || current.chat.model != chat.model
             || current.chat.response_format != chat.response_format
         {
@@ -669,6 +737,10 @@ impl Gateway {
             check.error = Some("endpoint não configurado".into());
             return check;
         }
+        if config.url("models").is_none() {
+            check.error = Some("verificação desativada: paths.models está vazio".into());
+            return check;
+        }
         let start = Instant::now();
         let result = self.transport.get(config, "models");
         check.latency_ms = start.elapsed().as_millis();
@@ -812,6 +884,70 @@ mod tests {
             retry_delay_ms: 0,
             retries: 1,
             ..ModelConfig::default()
+        }
+    }
+
+    #[test]
+    fn paths_replace_the_default_urls() {
+        let mut config = test_config();
+        assert_eq!(config.url("embeddings").as_deref(), Some("http://test/v1/embeddings"));
+        assert_eq!(config.url("chat/completions").as_deref(), Some("http://test/v1/chat/completions"));
+        config.base_url = "https://gw.example/".into();
+        config.paths = BTreeMap::from([
+            ("chat".into(), "/openai/deployments/{model}/chat/completions?api-version=2024-10-21".into()),
+            ("models".into(), "https://other.example/catalog".into()),
+        ]);
+        config.validate("chat").unwrap();
+        assert_eq!(
+            config.url("chat/completions").as_deref(),
+            Some("https://gw.example/openai/deployments/test-model/chat/completions?api-version=2024-10-21")
+        );
+        assert_eq!(config.url("models").as_deref(), Some("https://other.example/catalog"));
+        config.paths.insert("models".into(), String::new());
+        config.validate("chat").unwrap();
+        assert_eq!(config.url("models"), None);
+        let gateway =
+            Gateway::with_transport(test_config(), config, Prefixes::default(), Arc::new(MockTransport::default()))
+                .unwrap();
+        let check = gateway.check_connection(Endpoint::Chat);
+        assert!(!check.reachable && check.error.unwrap().contains("paths.models"));
+    }
+
+    #[test]
+    fn paths_are_validated() {
+        for (name, operation, path) in [
+            ("chat", "embeddings", "/x"),
+            ("embeddings", "chat", "/x"),
+            ("chat", "nope", "/x"),
+            ("chat", "chat", ""),
+            ("embeddings", "embeddings", ""),
+            ("chat", "chat", "v1/chat"),
+            ("chat", "models", "ftp://x"),
+            ("chat", "chat", "/a b"),
+        ] {
+            let config = ModelConfig { paths: BTreeMap::from([(operation.into(), path.into())]), ..test_config() };
+            assert!(config.validate(name).is_err(), "{name}.paths.{operation} = {path:?}");
+        }
+    }
+
+    #[test]
+    fn headers_carry_the_key_instead_of_bearer() {
+        let mut config = ModelConfig { api_key: "K".into(), ..test_config() };
+        assert_eq!(config.request_headers(), [("Authorization".to_string(), "Bearer K".to_string())]);
+        config.headers = BTreeMap::from([("api-key".into(), "{api_key}".into()), ("X-Tenant".into(), "t1".into())]);
+        config.validate("chat").unwrap();
+        assert_eq!(
+            config.request_headers(),
+            [("X-Tenant".to_string(), "t1".to_string()), ("api-key".to_string(), "K".to_string())]
+        );
+        config.headers = BTreeMap::from([("authorization".into(), "Token fixed".into())]);
+        assert_eq!(config.request_headers(), [("authorization".to_string(), "Token fixed".to_string())]);
+        config.api_key.clear();
+        config.headers.clear();
+        assert!(config.request_headers().is_empty());
+        for (header, value) in [("", "x"), ("Bad Name", "x"), ("X-Ok", "a\r\nInjected: 1")] {
+            let config = ModelConfig { headers: BTreeMap::from([(header.into(), value.into())]), ..test_config() };
+            assert!(config.validate("chat").is_err(), "{header:?}: {value:?}");
         }
     }
 

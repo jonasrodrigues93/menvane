@@ -152,6 +152,19 @@ fn put_persists_only_changed_keys_and_reloads_identically() {
     let loaded = AppConfig::load(&f.paths).unwrap();
     assert_eq!(loaded.capture.ignore_paths, vec!["/tmp/x", "*/secret/*"]);
     assert_eq!(loaded.chat.extra_body["chat_template_kwargs"]["enable_thinking"], false);
+
+    // Custom paths and headers are stored as whole objects, like extra_body.
+    let (status, body) = f.put(
+        "/api/config/chat",
+        json!({"paths": {"chat": "/openai/deployments/{model}/chat/completions?api-version=2024-10-21", "models": ""}, "headers": {"api-key": "{api_key}"}}),
+    );
+    assert_eq!(status, 200, "{body}");
+    let loaded = AppConfig::load(&f.paths).unwrap();
+    assert_eq!(loaded.chat.paths["models"], "");
+    assert_eq!(loaded.chat.headers["api-key"], "{api_key}");
+    assert!(f.file().contains("chat.paths = "), "{}", f.file());
+    assert_eq!(f.put("/api/config/chat", json!({"paths": null, "headers": null})).0, 200);
+    assert!(AppConfig::load(&f.paths).unwrap().chat.paths.is_empty());
 }
 
 #[test]
@@ -168,6 +181,10 @@ fn invalid_values_are_rejected_with_field_errors_and_file_untouched() {
         (json!({"pipeline": {"max_infra_attempts": 0}}), "pipeline.max_infra_attempts"),
         (json!({"chat": {"base_url": "ftp://x", "model": "m"}}), "chat.base_url"),
         (json!({"chat": {"extra_body": {"model": "x"}}}), "chat.extra_body"),
+        (json!({"chat": {"paths": {"embeddings": "/x"}}}), "chat.paths"),
+        (json!({"embeddings": {"paths": {"embeddings": "v1/x"}}}), "embeddings.paths"),
+        (json!({"chat": {"headers": {"Bad Name": "x"}}}), "chat.headers"),
+        (json!({"chat": {"headers": {"X-Ok": 1}}}), "chat.headers"),
         (json!({"chat": {"response_format": "xml"}}), "chat.response_format"),
         (json!({"capture": {"redact_patterns": ["("]}}), "capture.redact_patterns"),
         (json!({"embedding_prefixes": {"document": "no placeholders"}}), "embedding_prefixes.document"),
@@ -413,6 +430,22 @@ fn settings_and_connection_check_never_run_inference() {
     let requests = log.lock().unwrap().clone();
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert!(requests.iter().all(|r| r.starts_with("GET /v1/models")), "{requests:?}");
+    // The draft's custom paths reach the check; an empty models path turns it off.
+    let check = |draft: Value| -> Value {
+        let mut r = f
+            .client
+            .post(&format!("{}/api/models/check", f.base))
+            .header("Content-Type", "application/json")
+            .send_json(json!({"endpoint": "chat", "draft": draft}))
+            .unwrap();
+        r.body_mut().read_json::<Value>().unwrap()
+    };
+    let body = check(json!({"base_url": url, "model": "the-model", "paths": {"models": "/gw/{model}/models?v=2"}}));
+    assert_eq!(body["chat"]["reachable"], true, "{body}");
+    assert_eq!(log.lock().unwrap().last().unwrap(), "GET /gw/the-model/models?v=2 HTTP/1.1");
+    let body = check(json!({"base_url": url, "model": "the-model", "paths": {"models": ""}}));
+    assert!(body["chat"]["error"].as_str().unwrap().contains("paths.models"), "{body}");
+    assert_eq!(log.lock().unwrap().len(), 3);
     // Bad endpoint name.
     let r = f
         .client

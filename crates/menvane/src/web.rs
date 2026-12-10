@@ -1589,6 +1589,14 @@ fn api_models_check_draft(ctx: &Ctx, endpoint: Option<&str>, draft: &Value) -> R
     if draft.get("clear_key").and_then(Value::as_bool) == Some(true) && text("api_key").is_none_or(str::is_empty) {
         model.api_key.clear();
     }
+    for (key, target) in [("paths", &mut model.paths), ("headers", &mut model.headers)] {
+        if let Some(value) = draft.get(key) {
+            match serde_json::from_value(value.clone()) {
+                Ok(map) => *target = map,
+                Err(e) => return Reply::error(422, &format!("{key}: {e}")),
+            }
+        }
+    }
     if let Some(ms) = draft.get("timeout_ms").and_then(Value::as_u64).filter(|ms| *ms > 0) {
         model.timeout_ms = ms.min(10_000);
     } else {

@@ -42,7 +42,7 @@ Controls communication timeout limits with agent hooks.
 Configures the OpenAI-compatible endpoint for computing embedding vectors (recommended: **EmbeddingGemma 2**).
 
 ### `embeddings.base_url`
-- **Role:** Base URL of the embedding server (e.g. `http://127.0.0.1:8080`). Requests are sent to `{base_url}/v1/embeddings`.
+- **Role:** Base URL of the embedding server (e.g. `http://127.0.0.1:8080`). Requests are sent to `{base_url}/v1/embeddings` unless `embeddings.paths` says otherwise.
 - **Default:** `""` (empty).
 - **Effect of setting:** Points to the server instance (local or remote).
 - **Validation:** Must start with `http://` or `https://`. If provided, `embeddings.model` is required.
@@ -54,7 +54,7 @@ Configures the OpenAI-compatible endpoint for computing embedding vectors (recom
 - **Validation:** Must be defined together with `embeddings.base_url`.
 
 ### `embeddings.api_key`
-- **Role:** API key sent in the `Authorization: Bearer <key>` header.
+- **Role:** API key sent in the `Authorization: Bearer <key>` header, or in the `embeddings.headers` values that use `{api_key}`.
 - **Default:** `""` (no authentication, default for local instances).
 - **Effect of setting:** Allows authenticating against protected gateways or external providers.
 
@@ -89,6 +89,18 @@ Configures the OpenAI-compatible endpoint for computing embedding vectors (recom
 - **Default:** empty object (`{}`).
 - **Validation:** Cannot overwrite `model`, `input`, `messages` or `response_format`.
 
+### `embeddings.paths`
+- **Role:** Request paths for APIs that keep the OpenAI-compatible contract at another address, such as corporate gateways or Azure OpenAI. Keys: `embeddings` and `models`. A value starting with `/` is appended to `embeddings.base_url`; an `http://` or `https://` URL is used as is; `{model}` is replaced by `embeddings.model`. An empty `models` path turns **Check connection** off, for gateways that do not list models. A missing key keeps the default (`/v1/embeddings`, `/v1/models`).
+- **Example:** `{"embeddings": "/api/llm/v2/embeddings"}`
+- **Default:** empty object (`{}`).
+- **Validation:** Only `embeddings` and `models`; `embeddings` cannot be empty; each path starts with `/`, `http://` or `https://` and has no spaces.
+
+### `embeddings.headers`
+- **Role:** Extra HTTP headers sent with every request to this endpoint. `{api_key}` in a value is replaced by `embeddings.api_key`; when a header uses it, or when `Authorization` is set here, the default `Authorization: Bearer` header is not sent. Keep secrets in `embeddings.api_key` and reference them with `{api_key}`: header values are shown in the UI.
+- **Example:** `{"X-API-Key": "{api_key}", "X-Tenant": "team-a"}`
+- **Default:** empty object (`{}`).
+- **Validation:** Header names are HTTP tokens; values cannot contain line breaks.
+
 ---
 
 ## 3. `embedding_prefixes`
@@ -112,7 +124,7 @@ Task prefixes required by **EmbeddingGemma 2** to extract optimal semantic repre
 Configures the OpenAI-compatible endpoint for running the instruct LLM responsible for extracting episodes and deciding turn continuations.
 
 ### `chat.base_url`
-- **Role:** Base URL of the chat server (e.g. `http://127.0.0.1:33685`). Requests are sent to `{base_url}/v1/chat/completions`.
+- **Role:** Base URL of the chat server (e.g. `http://127.0.0.1:33685`). Requests are sent to `{base_url}/v1/chat/completions` unless `chat.paths` says otherwise.
 - **Default:** `""` (empty).
 - **Validation:** Must start with `http://` or `https://`. If provided, `chat.model` is required.
 
@@ -122,7 +134,7 @@ Configures the OpenAI-compatible endpoint for running the instruct LLM responsib
 - **Validation:** Must be defined together with `chat.base_url`.
 
 ### `chat.api_key`
-- **Role:** Bearer API key for authenticating at the chat endpoint.
+- **Role:** API key sent in the `Authorization: Bearer <key>` header, or in the `chat.headers` values that use `{api_key}`.
 - **Default:** `""`.
 
 ### `chat.timeout_ms`
@@ -157,6 +169,18 @@ Configures the OpenAI-compatible endpoint for running the instruct LLM responsib
   ```
 - **Default:** empty object (`{}`).
 - **Validation:** Cannot overwrite `model`, `input`, `messages`, or `response_format`.
+
+### `chat.paths`
+- **Role:** Request paths for APIs that keep the OpenAI-compatible contract at another address, such as corporate gateways or Azure OpenAI. Keys: `chat` and `models`. A value starting with `/` is appended to `chat.base_url`; an `http://` or `https://` URL is used as is; `{model}` is replaced by `chat.model`. An empty `models` path turns **Check connection** off, for gateways that do not list models. A missing key keeps the default (`/v1/chat/completions`, `/v1/models`).
+- **Example:** `{"chat": "/openai/deployments/{model}/chat/completions?api-version=2024-10-21", "models": ""}`
+- **Default:** empty object (`{}`).
+- **Validation:** Only `chat` and `models`; `chat` cannot be empty; each path starts with `/`, `http://` or `https://` and has no spaces.
+
+### `chat.headers`
+- **Role:** Extra HTTP headers sent with every request to this endpoint. `{api_key}` in a value is replaced by `chat.api_key`; when a header uses it, or when `Authorization` is set here, the default `Authorization: Bearer` header is not sent. Keep secrets in `chat.api_key` and reference them with `{api_key}`: header values are shown in the UI.
+- **Example:** `{"api-key": "{api_key}"}`
+- **Default:** empty object (`{}`).
+- **Validation:** Header names are HTTP tokens; values cannot contain line breaks.
 
 ### `chat.response_format`
 - **Role:** How the gateway requests structured output from the chat server. With `"json_schema"`, each chain or extraction call sends `response_format: {"type":"json_schema","json_schema":{"name":...,"strict":true,"schema":...}}` and llama.cpp converts the schema into a grammar, restricting generation to the exact structure. With `"json_object"`, only syntactically valid JSON is guaranteed, and structure relies on prompt and validator.
