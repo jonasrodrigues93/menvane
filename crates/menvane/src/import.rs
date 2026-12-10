@@ -485,11 +485,7 @@ mod tests {
     #[test]
     fn refuses_without_period() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let config = AppConfig::default();
         let opts = ImportOpts { all: false, since: None, ..Default::default() };
         let err = run(&paths, &config, opts).unwrap_err();
@@ -499,11 +495,7 @@ mod tests {
     #[test]
     fn refuses_conflicting_period() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let config = AppConfig::default();
         let opts = ImportOpts { all: true, since: Some("3d".into()), ..Default::default() };
         let err = run(&paths, &config, opts).unwrap_err();
@@ -513,11 +505,7 @@ mod tests {
     #[test]
     fn dry_run_does_not_create_or_write_db() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let config = AppConfig::default();
         let opts = ImportOpts {
             all: false,
@@ -614,11 +602,7 @@ mod tests {
         });
         std::fs::write(&sub_file, format!("{s1}\n")).unwrap();
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.claude_code_path = claude_dir.display().to_string();
 
@@ -695,11 +679,7 @@ mod tests {
         });
         std::fs::write(&sub_file, format!("{sm}\n{su}\n")).unwrap();
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.codex_path = codex_dir.display().to_string();
 
@@ -752,11 +732,7 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.opencode_path = opencode_dir.display().to_string();
 
@@ -804,11 +780,7 @@ mod tests {
         });
         std::fs::write(&file, format!("{s0}\n{s1}\n")).unwrap();
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.antigravity_path = ag_dir.display().to_string();
 
@@ -864,11 +836,7 @@ mod tests {
         });
         std::fs::write(&f2, format!("{l2}\n")).unwrap();
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.claude_code_path = claude_dir.display().to_string();
 
@@ -912,11 +880,7 @@ mod tests {
             std::fs::write(&f, format!("{l}\n")).unwrap();
         }
 
-        let paths = Paths {
-            data_dir: dir.path().join("data"),
-            config_dir: dir.path().join("config"),
-            state_dir: dir.path().join("state"),
-        };
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
         let mut config = AppConfig::default();
         config.capture.claude_code_path = claude_dir.display().to_string();
 

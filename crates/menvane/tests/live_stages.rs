@@ -18,18 +18,10 @@ struct Fixture {
     client: ureq::Agent,
 }
 
-fn fixture_with(config_toml: Option<&str>, stages: Option<Arc<Stages>>) -> Fixture {
+fn fixture_with(stages: Option<Arc<Stages>>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: dir.path().join("data"),
-        state_dir: dir.path().join("state"),
-        config_dir: dir.path().join("config"),
-    };
-    std::fs::create_dir_all(&paths.config_dir).unwrap();
+    let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
-    if let Some(text) = config_toml {
-        std::fs::write(paths.config_file(), text).unwrap();
-    }
     let mut config = AppConfig::load(&paths).unwrap();
     config.ui.port = 0;
     let server = web::start(paths.clone(), config, None, stages).unwrap();
@@ -58,7 +50,7 @@ impl Fixture {
 
 #[test]
 fn stages_endpoint_returns_unavailable_without_workers() {
-    let f = fixture_with(None, None);
+    let f = fixture_with(None);
     let (status, body) = f.get("/api/stages");
     assert_eq!(status, 200);
     assert_eq!(body["available"], false);
@@ -68,7 +60,7 @@ fn stages_endpoint_returns_unavailable_without_workers() {
 #[test]
 fn stages_endpoint_returns_contract_shape_with_workers() {
     let stages = Arc::new(Stages::new());
-    let f = fixture_with(None, Some(stages.clone()));
+    let f = fixture_with(Some(stages.clone()));
     let (status, body) = f.get("/api/stages");
     assert_eq!(status, 200);
     assert_eq!(body["available"], true);
@@ -88,7 +80,7 @@ fn stages_endpoint_returns_contract_shape_with_workers() {
 #[test]
 fn saving_config_updates_live_switches() {
     let stages = Arc::new(Stages::new());
-    let f = fixture_with(None, Some(stages.clone()));
+    let f = fixture_with(Some(stages.clone()));
 
     // Disable extraction via PUT /api/config
     let (status, body) = f.put("/api/config", json!({ "extraction": { "enabled": false } }));
@@ -149,11 +141,7 @@ impl menvane_gateway::Transport for TestEpisodeGateway {
 #[test]
 fn disabled_stage_does_not_take_work_and_resumes_when_reenabled() {
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
     let db = paths.data_dir.join("events.db");
     let mut store = Store::open(&db).unwrap();

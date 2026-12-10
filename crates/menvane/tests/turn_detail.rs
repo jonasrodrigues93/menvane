@@ -54,7 +54,7 @@ fn turn_endpoint_pairs_tools_and_reports_status() {
     store.replace_turns(&[turn]).unwrap();
     drop(store);
 
-    let paths = Paths { data_dir, state_dir: dir.path().join("state"), config_dir: dir.path().join("config") };
+    let paths = Paths { data_dir, state_dir: dir.path().join("state") };
     let mut config = AppConfig::default();
     config.ui.port = 0;
     let mut server = web::start(paths, config, None, None).unwrap();
@@ -127,7 +127,7 @@ fn session_endpoint_returns_all_turns_and_events_in_order() {
     store.replace_turns(&turns).unwrap();
     drop(store);
 
-    let paths = Paths { data_dir, state_dir: dir.path().join("state"), config_dir: dir.path().join("config") };
+    let paths = Paths { data_dir, state_dir: dir.path().join("state") };
     let mut config = AppConfig::default();
     config.ui.port = 0;
     let mut server = web::start(paths, config, None, None).unwrap();

@@ -18,19 +18,9 @@ fn vector(values: [f32; 2]) -> Vector {
 
 fn fixture() -> (tempfile::TempDir, Paths, AppConfig, Arc<Gateway>) {
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
     std::fs::create_dir_all(&paths.state_dir).unwrap();
-    std::fs::create_dir_all(paths.config_dir.join("prompts")).unwrap();
-    std::fs::write(
-        paths.config_dir.join("prompts/delivery_episodes.md"),
-        "<menvane-episodes>\n{content}\n</menvane-episodes>",
-    )
-    .unwrap();
     let mut config = AppConfig::default();
     config.embeddings.base_url = "http://fake".into();
     config.embeddings.model = "fake".into();

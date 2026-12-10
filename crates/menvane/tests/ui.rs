@@ -91,7 +91,7 @@ fn fixture() -> (tempfile::TempDir, web::ServerHandle, String) {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
     seed_test_data(&data_dir);
-    let paths = Paths { data_dir, state_dir: dir.path().join("state"), config_dir: dir.path().join("config") };
+    let paths = Paths { data_dir, state_dir: dir.path().join("state") };
     let mut config = AppConfig::default();
     config.ui.port = 0;
     let server = web::start(paths, config, None, None).unwrap();

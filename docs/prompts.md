@@ -55,5 +55,4 @@ The active prompt templates are:
 
 - **Installer behavior:** `scripts/install.sh` installs only the binary; the default prompts are inside it, so upgrading the binary also upgrades every prompt that has not been customized.
 - **Customizations:** Stored in the database, one row per customized prompt. Text identical to the bundled one is not kept as a customization.
-- **Migration:** Prompt files from an older installation (`~/.config/menvane/prompts/` or the paths named by the former `*_prompt_file` settings) are imported once, when they differ from the bundled text. The files are left on disk and are not read again.
 - **Reloading:** A saved prompt applies to the next chain, extraction or delivery run, with no restart.

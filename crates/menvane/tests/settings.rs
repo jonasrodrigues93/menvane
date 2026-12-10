@@ -20,17 +20,12 @@ struct Fixture {
     client: ureq::Agent,
 }
 
-fn fixture_with(config_toml: Option<&str>) -> Fixture {
+fn fixture_with(stored: Option<Value>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: dir.path().join("data"),
-        state_dir: dir.path().join("state"),
-        config_dir: dir.path().join("config"),
-    };
-    std::fs::create_dir_all(&paths.config_dir).unwrap();
+    let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
-    if let Some(text) = config_toml {
-        std::fs::write(paths.config_file(), text).unwrap();
+    if let Some(patch) = stored {
+        assert!(menvane::settings::save(&paths, &patch).is_ok(), "seed {patch}");
     }
     let mut config = AppConfig::load(&paths).unwrap();
     config.ui.port = 0;
@@ -86,7 +81,9 @@ impl Fixture {
 
 #[test]
 fn get_masks_api_keys_and_describes_fields() {
-    let f = fixture_with(Some("[chat]\nbase_url='http://127.0.0.1:1'\nmodel='m'\napi_key='SECRET-KEY-123'\n"));
+    let f = fixture_with(Some(
+        json!({"chat": {"base_url": "http://127.0.0.1:1", "model": "m", "api_key": "SECRET-KEY-123"}}),
+    ));
     let (status, body) = f.get("/api/config");
     assert_eq!(status, 200);
     let text = body.to_string();
@@ -145,8 +142,6 @@ fn put_persists_only_changed_keys_and_reloads_identically() {
     assert_eq!(loaded.delivery.token_budget, 3000);
     assert_eq!(body["config"]["delivery"]["episode_index_limit"], 7);
     assert_eq!(body["changed"].as_array().unwrap().len(), 3);
-    // Nothing is written next to the database: settings live only in it.
-    assert!(!f.paths.config_file().exists());
 
     // Lists and extra_body round-trip.
     let (status, body) = f.put(
@@ -161,7 +156,7 @@ fn put_persists_only_changed_keys_and_reloads_identically() {
 
 #[test]
 fn invalid_values_are_rejected_with_field_errors_and_file_untouched() {
-    let f = fixture_with(Some("[delivery]\ntoken_budget = 3000\n"));
+    let f = fixture_with(Some(json!({"delivery": {"token_budget": 3000}})));
     let before = f.file();
     let cases = [
         (json!({"delivery": {"episode_index_limit": 0}}), "delivery.episode_index_limit"),
@@ -201,9 +196,10 @@ fn invalid_values_are_rejected_with_field_errors_and_file_untouched() {
 
 #[test]
 fn null_resets_a_key_to_default_and_removes_it_from_the_file() {
-    let f = fixture_with(Some(
-        "[delivery]\nepisode_index_limit = 9\ntoken_budget = 900\n[chat]\nbase_url='http://127.0.0.1:1'\nmodel='m'\napi_key='K'\n",
-    ));
+    let f = fixture_with(Some(json!({
+        "delivery": {"episode_index_limit": 9, "token_budget": 900},
+        "chat": {"base_url": "http://127.0.0.1:1", "model": "m", "api_key": "K"}
+    })));
     let (status, body) = f.put("/api/config/delivery", json!({"episode_index_limit": null}));
     assert_eq!(status, 200, "{body}");
     let text = f.file();
@@ -243,7 +239,6 @@ fn prompts_get_put_reset_and_reject_traversal() {
     assert_eq!(p["default"], bundled);
     let loaded = menvane::settings::load(&f.paths).unwrap();
     assert_eq!(loaded.prompt("extraction").unwrap(), "custom extraction prompt");
-    assert!(!f.paths.config_dir.join("prompts").exists(), "prompts are not written to files");
 
     // Back to the bundled text, by saving it or by resetting.
     assert_eq!(f.put("/api/prompts/extraction", json!({"content": bundled})).1["customized"], false);
@@ -270,7 +265,6 @@ fn prompts_get_put_reset_and_reject_traversal() {
         assert_eq!(f.put(&path, json!({"content": "x"})).0, 404, "PUT {name}");
         assert_eq!(f.delete(&path).0, 404, "DELETE {name}");
     }
-    assert!(!f.paths.config_dir.join("x").exists());
 }
 
 #[test]
@@ -279,49 +273,6 @@ fn chain_prompt_is_editable() {
     assert_eq!(fixture.get("/api/prompts/chain").1["customized"], false);
     assert_eq!(fixture.put("/api/prompts/chain", json!({"content": "Julgue a continuação."})).0, 200);
     assert_eq!(fixture.get("/api/prompts/chain").1["content"], "Julgue a continuação.");
-}
-
-#[test]
-fn legacy_config_and_prompt_files_are_imported_once_and_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: dir.path().join("data"),
-        state_dir: dir.path().join("state"),
-        config_dir: dir.path().join("config"),
-    };
-    std::fs::create_dir_all(paths.config_dir.join("prompts")).unwrap();
-    let toml =
-        "[delivery]\nepisode_index_limit = 3\nepisodes_template_file = 'prompts/mine.md'\n[chat]\napi_key = 'K'\n";
-    std::fs::write(paths.config_file(), toml).unwrap();
-    let episodes = "<menvane-episodes>\nmine {content}\n</menvane-episodes>";
-    std::fs::write(paths.config_dir.join("prompts/mine.md"), episodes).unwrap();
-    // Identical to the bundled text: not a customization.
-    std::fs::write(paths.config_dir.join("prompts/chain.md"), include_str!("../../../prompts/chain.md")).unwrap();
-
-    let loaded = menvane::settings::load(&paths).unwrap();
-    assert_eq!(loaded.config.delivery.episode_index_limit, 3);
-    assert_eq!(loaded.config.chat.api_key, "K");
-    assert_eq!(loaded.prompt("delivery_episodes").unwrap(), episodes);
-    assert_eq!(loaded.customized.iter().map(String::as_str).collect::<Vec<_>>(), ["delivery_episodes"]);
-
-    // Later edits to the old files no longer matter, and the files stay where they were.
-    std::fs::write(paths.config_file(), "[delivery]\nepisode_index_limit = 9\n").unwrap();
-    std::fs::write(paths.config_dir.join("prompts/mine.md"), "changed").unwrap();
-    let again = menvane::settings::load(&paths).unwrap();
-    assert_eq!(again.config.delivery.episode_index_limit, 3);
-    assert_eq!(again.prompt("delivery_episodes").unwrap(), episodes);
-    assert_eq!(std::fs::read_to_string(paths.config_dir.join("prompts/mine.md")).unwrap(), "changed");
-
-    // A file that cannot be imported stops the import instead of silently dropping settings.
-    let broken = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: broken.path().join("data"),
-        state_dir: broken.path().join("state"),
-        config_dir: broken.path().join("config"),
-    };
-    std::fs::create_dir_all(&paths.config_dir).unwrap();
-    std::fs::write(paths.config_file(), "[delivery]\nnope = 1\n").unwrap();
-    assert!(menvane::settings::load(&paths).is_err());
 }
 
 #[test]

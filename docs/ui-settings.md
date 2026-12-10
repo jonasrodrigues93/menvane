@@ -46,7 +46,7 @@ Every change applies on the fly; there is no restart banner. The running daemon 
 - **Only differences written:** Only settings that differ from built-in defaults are stored, one row each, in the `settings` table of `events.db`. Unmodified defaults remain unwritten so future default updates apply automatically.
 - **Atomic write:** A save is one SQLite transaction that also bumps the configuration revision the daemon watches.
 - **Strict validation:** Unsaved inputs are validated against `AppConfig` constraints. Invalid inputs return HTTP 422 with inline field error messages, leaving the stored configuration untouched.
-- **Migration:** A `config.toml` from an older installation is imported once and then ignored. Stored settings of keys that no longer exist have no effect and are dropped on the next save.
+- **Removed keys:** Stored settings of keys that no longer exist have no effect and are dropped on the next save.
 - **API keys:** Stored in the database (protect `events.db` like any file holding credentials) and write-only; the UI shows only whether a key is configured (`has_key`). Entering an empty value leaves an existing key unchanged; click **Remove key** to clear it.
 
 ---

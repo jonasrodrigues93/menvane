@@ -3,12 +3,10 @@
 //! settings that differ from the defaults. Prompts work the same way: the bundled text applies unless a
 //! customized one is stored. Every write bumps a revision that running processes poll (see `live`), so changes
 //! apply without a restart. API keys are write-only: they are never serialized into any response.
-//!
-//! Installations that predate the database keep their `config.toml` and prompt files; both are imported once.
 
 use crate::config::AppConfig;
 use crate::paths::Paths;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use menvane_store::{ConfigSnapshot, ConfigWrite, Store};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,87 +113,13 @@ fn open_store(paths: &Paths) -> Result<Store> {
     crate::capture::open_store(paths).with_context(|| format!("abrindo {}", paths.db().display()))
 }
 
-/// Reads the stored configuration. Nothing is created when neither the database nor a legacy file exists.
+/// Reads the stored configuration. Nothing is created when the database does not exist.
 pub fn load(paths: &Paths) -> Result<Loaded> {
-    if !paths.db().exists() && !paths.config_file().exists() {
+    if !paths.db().exists() {
         return Ok(Loaded::defaults());
     }
-    let mut store = open_store(paths)?;
-    Loaded::assemble(&snapshot(paths, &mut store)?)
-}
-
-/// Snapshot of the store, importing the legacy files first when that has not happened yet.
-pub fn snapshot(paths: &Paths, store: &mut Store) -> Result<ConfigSnapshot> {
-    let snapshot = store.config_snapshot()?;
-    if snapshot.legacy_imported {
-        return Ok(snapshot);
-    }
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !store.config_snapshot()?.legacy_imported {
-        import_legacy(paths, store)?;
-    }
-    Ok(store.config_snapshot()?)
-}
-
-/// Settings that used to name prompt files; they no longer exist.
-const LEGACY_PROMPT_KEYS: [(&str, &str, &str); 3] = [
-    ("extraction", "extraction.prompt_file", "prompts/extraction.md"),
-    ("chain", "chain.prompt_file", "prompts/chain.md"),
-    ("delivery_episodes", "delivery.episodes_template_file", "prompts/delivery_episodes.md"),
-];
-
-/// Moves `config.toml` and customized prompt files into the store, once. The files are left untouched.
-fn import_legacy(paths: &Paths, store: &mut Store) -> Result<()> {
-    let mut write = ConfigWrite { mark_legacy_imported: true, ..ConfigWrite::default() };
-    let mut file_names: BTreeMap<&str, String> = BTreeMap::new();
-    let path = paths.config_file();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            let parsed: toml::Value =
-                toml::from_str(&text).with_context(|| format!("config inválida em {}", path.display()))?;
-            let mut json = serde_json::to_value(parsed)?;
-            for (name, key, default) in LEGACY_PROMPT_KEYS {
-                let mut file = default.to_string();
-                if let Some(Value::String(configured)) = take_path(&mut json, key) {
-                    file = configured;
-                }
-                file_names.insert(name, file);
-            }
-            let defaults = defaults_json();
-            let (mut known, mut stored) = (BTreeMap::new(), BTreeMap::new());
-            leaf_paths("", &defaults, &mut known);
-            leaf_paths("", &json, &mut stored);
-            for (key, value) in stored {
-                match known.get(&key) {
-                    None => bail!("{}: campo desconhecido {key}", path.display()),
-                    Some(default) if *default != value => write.set.push((key, value.to_string())),
-                    Some(_) => {}
-                }
-            }
-            let overrides =
-                ConfigSnapshot { settings: write.set.iter().cloned().collect(), ..ConfigSnapshot::default() };
-            Loaded::assemble(&overrides).with_context(|| format!("config inválida em {}", path.display()))?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("lendo {}", path.display())),
-    }
-    for (name, _, default) in LEGACY_PROMPT_KEYS {
-        let file = file_names.get(name).map_or(default, String::as_str);
-        let file = std::path::PathBuf::from(file);
-        let file = if file.is_absolute() { file } else { paths.config_dir.join(file) };
-        let Ok(content) = std::fs::read_to_string(&file) else { continue };
-        if default_prompt(name) != Some(content.as_str()) && validate_prompt(name, &content).is_ok() {
-            write.prompts_set.push((name.to_string(), content));
-        }
-    }
-    store.write_config(&write)?;
-    Ok(())
-}
-
-fn take_path(root: &mut Value, path: &str) -> Option<Value> {
-    let (head, last) = path.rsplit_once('.')?;
-    let parent = head.split('.').try_fold(root, |cursor, part| cursor.get_mut(part))?;
-    parent.as_object_mut()?.remove(last)
+    let store = open_store(paths)?;
+    Loaded::assemble(&store.config_snapshot()?)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -240,7 +164,6 @@ pub fn write_prompt(paths: &Paths, name: &str, content: &str) -> Result<()> {
         return reset_prompt(paths, name);
     }
     let mut store = open_store(paths)?;
-    snapshot(paths, &mut store)?;
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     store.write_config(&ConfigWrite { prompts_set: vec![(name.into(), content.into())], ..ConfigWrite::default() })?;
     Ok(())
@@ -250,7 +173,6 @@ pub fn write_prompt(paths: &Paths, name: &str, content: &str) -> Result<()> {
 pub fn reset_prompt(paths: &Paths, name: &str) -> Result<()> {
     default_prompt(name).context("prompt desconhecido")?;
     let mut store = open_store(paths)?;
-    snapshot(paths, &mut store)?;
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     store.write_config(&ConfigWrite { prompts_unset: vec![name.into()], ..ConfigWrite::default() })?;
     Ok(())
@@ -490,7 +412,6 @@ pub fn save(paths: &Paths, patch: &Value) -> Result<Saved, SaveError> {
     let other = |e: &dyn std::fmt::Display| SaveError::Other(format!("{e:#}"));
     let defaults = defaults_json();
     let mut store = open_store(paths).map_err(|e| other(&e))?;
-    snapshot(paths, &mut store).map_err(|e| other(&e))?;
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Read under the lock so concurrent saves do not overwrite each other.
     let snapshot = store.config_snapshot().map_err(|e| other(&e))?;

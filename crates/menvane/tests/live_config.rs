@@ -7,11 +7,7 @@ use std::time::{Duration, Instant};
 
 fn paths() -> (tempfile::TempDir, Paths) {
     let dir = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: dir.path().join("data"),
-        config_dir: dir.path().join("config"),
-        state_dir: dir.path().join("state"),
-    };
+    let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
     (dir, paths)
 }
 

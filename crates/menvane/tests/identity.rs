@@ -5,11 +5,7 @@ use menvane_store::Store;
 
 fn fixture() -> (tempfile::TempDir, Paths) {
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
     settings::write_prompt(&paths, "delivery_episodes", "<menvane-episodes>\n{content}\n</menvane-episodes>").unwrap();
     (temp, paths)

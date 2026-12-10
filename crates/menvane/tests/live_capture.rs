@@ -7,7 +7,7 @@ use serde_json::json;
 use std::io::Write;
 
 fn setup_paths(temp_dir: &std::path::Path) -> Paths {
-    Paths { data_dir: temp_dir.join("data"), config_dir: temp_dir.join("config"), state_dir: temp_dir.join("state") }
+    Paths { data_dir: temp_dir.join("data"), state_dir: temp_dir.join("state") }
 }
 
 #[test]

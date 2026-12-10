@@ -51,7 +51,6 @@ impl Drop for WriteGuard {
 #[derive(Clone, Debug, Default)]
 pub struct ConfigSnapshot {
     pub rev: i64,
-    pub legacy_imported: bool,
     pub settings: BTreeMap<String, String>,
     pub prompts: BTreeMap<String, String>,
 }
@@ -62,7 +61,6 @@ pub struct ConfigWrite {
     pub unset: Vec<String>,
     pub prompts_set: Vec<(String, String)>,
     pub prompts_unset: Vec<String>,
-    pub mark_legacy_imported: bool,
 }
 
 pub fn set_busy_timeout_ms(timeout_ms: u64) {
@@ -365,16 +363,13 @@ impl Store {
     /// Stored overrides (JSON text per setting path) and prompt texts, read in one consistent snapshot.
     pub fn config_snapshot(&self) -> rusqlite::Result<ConfigSnapshot> {
         let tx = self.connection.unchecked_transaction()?;
-        let (rev, legacy_imported) =
-            tx.query_row("SELECT rev, legacy_imported FROM config_state WHERE id=1", [], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? != 0))
-            })?;
+        let rev = tx.query_row("SELECT rev FROM config_state WHERE id=1", [], |r| r.get(0))?;
         let pairs = |sql: &str| -> rusqlite::Result<BTreeMap<String, String>> {
             tx.prepare(sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         };
         let settings = pairs("SELECT key, value FROM settings")?;
         let prompts = pairs("SELECT name, content FROM prompts")?;
-        Ok(ConfigSnapshot { rev, legacy_imported, settings, prompts })
+        Ok(ConfigSnapshot { rev, settings, prompts })
     }
 
     /// Applies a configuration change atomically and returns the new revision.
@@ -398,10 +393,7 @@ impl Store {
         for name in &write.prompts_unset {
             tx.execute("DELETE FROM prompts WHERE name=?1", params![name])?;
         }
-        tx.execute(
-            "UPDATE config_state SET rev=rev+1, legacy_imported=legacy_imported OR ?1 WHERE id=1",
-            params![write.mark_legacy_imported],
-        )?;
+        tx.execute("UPDATE config_state SET rev=rev+1 WHERE id=1", [])?;
         let rev = tx.query_row("SELECT rev FROM config_state WHERE id=1", [], |r| r.get(0))?;
         tx.commit()?;
         Ok(rev)
@@ -555,9 +547,19 @@ impl Store {
             connection.execute_batch(
                 "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS prompts (name TEXT PRIMARY KEY, content TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS config_state (id INTEGER PRIMARY KEY CHECK(id=1), rev INTEGER NOT NULL, legacy_imported INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS config_state (id INTEGER PRIMARY KEY CHECK(id=1), rev INTEGER NOT NULL);
                 INSERT OR IGNORE INTO config_state(id, rev) VALUES(1, 0);",
             )?;
+        }
+        // The one-time import of config.toml is gone, and so is its marker; dropped without a bump.
+        let has_legacy_marker: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('config_state') WHERE name='legacy_imported')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_legacy_marker {
+            let _gate = write_gate();
+            connection.execute_batch("ALTER TABLE config_state DROP COLUMN legacy_imported;")?;
         }
         // The objective_document stage became index, and its setting moved with it; added without a bump.
         let has_old_stage: bool = connection.query_row(

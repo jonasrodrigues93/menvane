@@ -22,11 +22,7 @@ fn count(db: &std::path::Path, sql: &str) -> i64 {
 #[test]
 fn old_store_episode_is_indexed_by_the_startup_backfill() {
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
     let db = paths.data_dir.join("events.db");
     let mut store = Store::open(&db).unwrap();

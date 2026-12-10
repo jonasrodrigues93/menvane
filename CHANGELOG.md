@@ -14,6 +14,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - The activity page's "Só com injeção" filter now runs in the database query, so the 100-entry limit counts only the entries shown instead of hiding most of them.
 - Antigravity now receives the session start index: the `SessionStart` hook is registered (run `menvane connect antigravity` again).
 
+### Removed
+
+- The one-time import of `config.toml` and prompt files from installations older than the database. Settings and prompts live only in the database.
+
 ## [2.0.0] - 2026-10-24
 
 Menvane now keeps only episodes. This is a breaking change from 0.x.

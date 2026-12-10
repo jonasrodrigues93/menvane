@@ -4,15 +4,13 @@ Menvane stores its configuration in its SQLite database (`events.db`, under `~/.
 
 Prompts are stored the same way and fall back to the text bundled in the binary (see [prompts.md](prompts.md)).
 
-If a `config.toml` and prompt files from an older installation exist, they are imported into the database the first time Menvane starts and are not read again afterwards; they are left on disk untouched and can be deleted.
-
 Menvane follows a **strict validation** policy: unrecognized fields or values outside valid boundaries are rejected with informative error messages (HTTP 422 with per-field errors when saving). A stored configuration that stops validating is ignored with a warning, and the last valid configuration keeps running.
 
 On-the-fly notes: a changed `ui.port` moves the UI listener to the new port (agents registered with the old MCP URL need `menvane connect` again); `pipeline.concurrency` starts or retires extraction workers; `chat.*` and `embeddings.*` changes (endpoint, model, key, concurrency) reach the next request; requests already in flight finish with the settings they started with.
 
 ---
 
-## 1. `[daemon]`
+## 1. `daemon`
 
 Controls communication timeout limits with agent hooks.
 
@@ -39,7 +37,7 @@ Controls communication timeout limits with agent hooks.
 
 ---
 
-## 2. `[embeddings]`
+## 2. `embeddings`
 
 Configures the OpenAI-compatible endpoint for computing embedding vectors (recommended: **EmbeddingGemma 2**).
 
@@ -87,13 +85,13 @@ Configures the OpenAI-compatible endpoint for computing embedding vectors (recom
 - **Effect of decreasing:** Retries faster.
 
 ### `embeddings.extra_body`
-- **Role:** TOML table merged into the top-level JSON fields of `/v1/embeddings`, for options the server accepts. Works like `chat.extra_body`.
-- **Default:** empty table.
+- **Role:** JSON object merged into the top-level JSON fields of `/v1/embeddings`, for options the server accepts. Works like `chat.extra_body`.
+- **Default:** empty object (`{}`).
 - **Validation:** Cannot overwrite `model`, `input`, `messages` or `response_format`.
 
 ---
 
-## 3. `[embedding_prefixes]`
+## 3. `embedding_prefixes`
 
 Task prefixes required by **EmbeddingGemma 2** to extract optimal semantic representations depending on query purpose.
 
@@ -109,7 +107,7 @@ Task prefixes required by **EmbeddingGemma 2** to extract optimal semantic repre
 
 ---
 
-## 4. `[chat]`
+## 4. `chat`
 
 Configures the OpenAI-compatible endpoint for running the instruct LLM responsible for extracting episodes and deciding turn continuations.
 
@@ -152,16 +150,12 @@ Configures the OpenAI-compatible endpoint for running the instruct LLM responsib
 - **Default:** `500`.
 
 ### `chat.extra_body`
-- **Role:** TOML table merged into the top-level JSON fields of `/v1/chat/completions`. For example, `[chat.extra_body]` with `temperature = 0.25`; nested tables are also accepted.
+- **Role:** JSON object merged into the top-level JSON fields of `/v1/chat/completions`. For example, `{"temperature": 0.25}`; nested objects are also accepted.
 - **Validated sampling settings (lab):** Thinking on, temperature 0.3, top_k 20, top_p 0.9. Example:
-  ```toml
-  [chat.extra_body]
-  temperature = 0.3
-  top_k = 20
-  top_p = 0.9
-  chat_template_kwargs = { enable_thinking = true }
+  ```json
+  {"temperature": 0.3, "top_k": 20, "top_p": 0.9, "chat_template_kwargs": {"enable_thinking": true}}
   ```
-- **Default:** empty table.
+- **Default:** empty object (`{}`).
 - **Validation:** Cannot overwrite `model`, `input`, `messages`, or `response_format`.
 
 ### `chat.response_format`
@@ -173,7 +167,7 @@ Configures the OpenAI-compatible endpoint for running the instruct LLM responsib
 
 ---
 
-## 5. `[capture]`
+## 5. `capture`
 
 Configures reading, sanitization, and filtering of session transcripts.
 
@@ -239,7 +233,7 @@ Configures reading, sanitization, and filtering of session transcripts.
 
 ---
 
-## 6. `[capture.types]`
+## 6. `capture.types`
 
 Booleans enabling or disabling selective event type capture in transcripts:
 
@@ -277,7 +271,7 @@ Booleans enabling or disabling selective event type capture in transcripts:
 
 ---
 
-## 7. `[turns]`
+## 7. `turns`
 
 Rules for segmenting and grouping transcripts into turns.
 
@@ -290,7 +284,7 @@ Rules for segmenting and grouping transcripts into turns.
 
 ---
 
-## 8. `[pipeline]`
+## 8. `pipeline`
 
 Configuration of the persistent asynchronous queue processing turns through extraction.
 
@@ -356,7 +350,7 @@ Configuration of the persistent asynchronous queue processing turns through extr
 
 ---
 
-## 9. `[extraction]`
+## 9. `extraction`
 
 The chain judge (prompt `chain`, see [prompts.md](prompts.md)) runs once for each closed turn after the first in a session. A chain produces one episode, stored on its first turn.
 
@@ -384,7 +378,7 @@ Rules for transforming turns into structured front-matter episodes via LLM, cont
 
 ---
 
-## 10. `[recall]`
+## 10. `recall`
 
 Configuration of episode recall, shared by per-prompt injection and search. Each episode is ranked by two lists: the best cosine between the query and its objective or section vectors, and BM25 over its title, objective, summary and body. Both lists are fused by reciprocal rank fusion, then a same-project and a same-host boost are added. BM25 column weights (title 3, objective 2, summary 2, body 1) and the stopwords are fixed in the code.
 
@@ -423,7 +417,7 @@ Configuration of episode recall, shared by per-prompt injection and search. Each
 
 ---
 
-## 11. `[delivery]`
+## 11. `delivery`
 
 Configuration for episode delivery: the index at the start of each session, and the episodes related to each prompt.
 
@@ -467,7 +461,7 @@ Configuration for episode delivery: the index at the start of each session, and 
 
 ---
 
-## 12. `[search]`
+## 12. `search`
 
 Configuration for on-demand search via MCP and CLI.
 
@@ -480,7 +474,7 @@ Configuration for on-demand search via MCP and CLI.
 
 ---
 
-## 13. `[ui]`
+## 13. `ui`
 
 Settings for the local web server.
 

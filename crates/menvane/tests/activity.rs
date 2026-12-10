@@ -196,7 +196,7 @@ fn api_returns_the_activity_shape_and_the_dashboard_figures() {
     tool_call(&mut store, "s", T0 + 20, "mcp__menvane__get_episode {\"id\":\"e-1\"}");
     drop(store);
 
-    let paths = Paths { data_dir, state_dir: dir.path().join("state"), config_dir: dir.path().join("config") };
+    let paths = Paths { data_dir, state_dir: dir.path().join("state") };
     let mut config = AppConfig::default();
     config.ui.port = 0;
     let mut server = web::start(paths, config, None, None).unwrap();

@@ -22,7 +22,6 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
-toml = { workspace = true }
 clap = { workspace = true }
 tiny_http = { workspace = true }
 regex = "1"

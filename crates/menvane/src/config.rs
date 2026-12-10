@@ -391,25 +391,25 @@ impl AppConfig {
         }
         Ok(())
     }
-
-    #[allow(dead_code)]
-    pub fn template() -> Result<String> {
-        Ok(toml::to_string_pretty(&Self::default())?)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn parse(value: serde_json::Value) -> AppConfig {
+        serde_json::from_value(value).unwrap()
+    }
+
     #[test]
     fn default_roundtrip() {
-        let config: AppConfig = toml::from_str(&AppConfig::template().unwrap()).unwrap();
+        let config = parse(serde_json::to_value(AppConfig::default()).unwrap());
         config.validate().unwrap();
     }
     #[test]
     fn inline_nested_chat_extra_body_passes_validation() {
-        let config: AppConfig =
-            toml::from_str("[chat]\nextra_body = { chat_template_kwargs = { enable_thinking = false } }").unwrap();
+        let config = parse(json!({"chat": {"extra_body": {"chat_template_kwargs": {"enable_thinking": false}}}}));
         config.validate().unwrap();
         assert_eq!(config.chat.extra_body["chat_template_kwargs"]["enable_thinking"], false);
         assert_eq!(config.chat.concurrency, 2);
@@ -417,22 +417,21 @@ mod tests {
     }
 
     #[test]
-    fn chat_extra_body_from_toml() {
-        let config: AppConfig = toml::from_str(
-            "[chat]\nbase_url = 'http://127.0.0.1:8080'\nmodel = 'gemma-4-26b-no-reasoning'\n[chat.extra_body]\ntemperature = 0.25\n[chat.extra_body.chat_template_kwargs]\nenable_thinking = false\n",
-        )
-        .unwrap();
+    fn chat_extra_body_round_trips() {
+        let config = parse(json!({"chat": {
+            "base_url": "http://127.0.0.1:8080",
+            "model": "gemma-4-26b-no-reasoning",
+            "extra_body": {"temperature": 0.25, "chat_template_kwargs": {"enable_thinking": false}}
+        }}));
         config.validate().unwrap();
         assert_eq!(config.chat.extra_body["temperature"], 0.25);
         assert_eq!(config.chat.extra_body["chat_template_kwargs"]["enable_thinking"], false);
     }
     #[test]
     fn rejects_invalid_config() {
-        let config: AppConfig = toml::from_str("[daemon]\ninject_timeout_ms = 0").unwrap();
-        assert!(config.validate().is_err());
-        let config: AppConfig = toml::from_str("[turns]\ninactivity_secs = 0").unwrap();
-        assert!(config.validate().is_err());
-        assert!(toml::from_str::<AppConfig>("[daemon]\nunknown = 1").is_err());
+        assert!(parse(json!({"daemon": {"inject_timeout_ms": 0}})).validate().is_err());
+        assert!(parse(json!({"turns": {"inactivity_secs": 0}})).validate().is_err());
+        assert!(serde_json::from_value::<AppConfig>(json!({"daemon": {"unknown": 1}})).is_err());
     }
 
     #[test]
@@ -445,50 +444,45 @@ mod tests {
         assert!(defaults.delivery.related_enabled);
         defaults.validate().unwrap();
         for bad in [
-            "[recall]\ncandidates = 0",
-            "[recall]\nrrf_k = 0",
-            "[recall]\nsection_max_chars = 0",
-            "[recall]\nquery_max_chars = 0",
-            "[recall]\nproject_boost = -0.1",
-            "[recall]\nhost_boost = -1.0",
-            "[delivery]\nrelated_limit = 0",
-            "[delivery]\nrelated_threshold = 1.5",
-            "[delivery]\nrelated_threshold = -0.1",
+            json!({"recall": {"candidates": 0}}),
+            json!({"recall": {"rrf_k": 0}}),
+            json!({"recall": {"section_max_chars": 0}}),
+            json!({"recall": {"query_max_chars": 0}}),
+            json!({"recall": {"project_boost": -0.1}}),
+            json!({"recall": {"host_boost": -1.0}}),
+            json!({"delivery": {"related_limit": 0}}),
+            json!({"delivery": {"related_threshold": 1.5}}),
+            json!({"delivery": {"related_threshold": -0.1}}),
         ] {
-            let config: AppConfig = toml::from_str(bad).unwrap();
-            assert!(config.validate().is_err(), "{bad}");
+            assert!(parse(bad.clone()).validate().is_err(), "{bad}");
         }
-        let config: AppConfig =
-            toml::from_str("[recall]\ncandidates = 20\n[delivery]\nrelated_threshold = 1.0").unwrap();
-        config.validate().unwrap();
+        parse(json!({"recall": {"candidates": 20}, "delivery": {"related_threshold": 1.0}})).validate().unwrap();
     }
 
     #[test]
     fn chat_response_format_defaults_and_is_validated() {
         assert_eq!(AppConfig::default().chat.response_format.as_deref(), Some("json_schema"));
         assert!(AppConfig::default().embeddings.response_format.is_none());
-        let config: AppConfig = toml::from_str("[chat]\nresponse_format = 'json_object'").unwrap();
+        let config = parse(json!({"chat": {"response_format": "json_object"}}));
         config.validate().unwrap();
         assert_eq!(config.chat.response_format.as_deref(), Some("json_object"));
-        let mut config: AppConfig = toml::from_str("[chat]\nmodel = 'm'\nbase_url = 'http://x'").unwrap();
+        let mut config = parse(json!({"chat": {"model": "m", "base_url": "http://x"}}));
         assert!(config.chat.response_format.is_none());
         config.normalize();
         assert_eq!(config.chat.response_format.as_deref(), Some("json_schema"));
-        for bad in ["[chat]\nresponse_format = 'xml'", "[embeddings]\nresponse_format = 'json_schema'"] {
-            let config: AppConfig = toml::from_str(bad).unwrap();
-            assert!(config.validate().is_err(), "{bad}");
+        for bad in
+            [json!({"chat": {"response_format": "xml"}}), json!({"embeddings": {"response_format": "json_schema"}})]
+        {
+            assert!(parse(bad.clone()).validate().is_err(), "{bad}");
         }
-        let config: AppConfig = toml::from_str("[chat.extra_body]\nresponse_format = 'x'").unwrap();
-        assert!(config.validate().is_err());
+        assert!(parse(json!({"chat": {"extra_body": {"response_format": "x"}}})).validate().is_err());
     }
 
     #[test]
     fn sqlite_busy_timeout_is_positive_and_defaults_to_thirty_seconds() {
         assert_eq!(AppConfig::default().daemon.sqlite_busy_timeout_ms, 30_000);
-        let valid: AppConfig = toml::from_str("[daemon]\nsqlite_busy_timeout_ms = 1").unwrap();
-        valid.validate().unwrap();
-        let invalid: AppConfig = toml::from_str("[daemon]\nsqlite_busy_timeout_ms = 0").unwrap();
-        assert!(invalid.validate().is_err());
+        parse(json!({"daemon": {"sqlite_busy_timeout_ms": 1}})).validate().unwrap();
+        assert!(parse(json!({"daemon": {"sqlite_busy_timeout_ms": 0}})).validate().is_err());
     }
 
     #[test]

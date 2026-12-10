@@ -9,11 +9,7 @@ fn live(paths: &Paths, config: AppConfig) -> Arc<LiveConfig> {
 #[test]
 fn disabled_pipeline_spawns_workers_that_idle_without_taking_work() {
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     let mut config = AppConfig::default();
     config.pipeline.enabled = false;
     config.validate().unwrap();
@@ -32,9 +28,9 @@ fn disabled_pipeline_spawns_workers_that_idle_without_taking_work() {
 }
 
 #[test]
-fn pipeline_is_enabled_by_default_and_can_be_turned_off_in_toml() {
+fn pipeline_is_enabled_by_default_and_can_be_turned_off() {
     assert!(AppConfig::default().pipeline.enabled);
-    let config: AppConfig = toml::from_str("[pipeline]\nenabled = false").unwrap();
+    let config: AppConfig = serde_json::from_value(serde_json::json!({"pipeline": {"enabled": false}})).unwrap();
     config.validate().unwrap();
     assert!(!config.pipeline.enabled);
 }
@@ -65,11 +61,7 @@ fn extracted_episode_gets_its_objective_vector() {
     use menvane_core::{EventKind, TranscriptEvent, Turn, TurnEnd};
     use menvane_store::Store;
     let temp = tempfile::tempdir().unwrap();
-    let paths = Paths {
-        data_dir: temp.path().join("data"),
-        config_dir: temp.path().join("config"),
-        state_dir: temp.path().join("state"),
-    };
+    let paths = Paths { data_dir: temp.path().join("data"), state_dir: temp.path().join("state") };
     std::fs::create_dir_all(&paths.data_dir).unwrap();
     let db = paths.data_dir.join("events.db");
     let mut store = Store::open(&db).unwrap();
