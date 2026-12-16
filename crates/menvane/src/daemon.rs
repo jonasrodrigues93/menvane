@@ -49,6 +49,13 @@ pub fn run(paths: &Paths, live: Arc<LiveConfig>) -> Result<()> {
             }
         }
         while let Ok(event) = notify_rx.recv() {
+            // Antigravity transcripts often name no directory; its hooks always carry the workspace.
+            if event.agent() == "antigravity"
+                && let Some(cwd) = event.cwd().filter(|cwd| !cwd.is_empty())
+                && let Ok(store) = crate::capture::open_store(&capture_paths)
+            {
+                let _ = store.set_session_workspace(event.agent(), event.session_id(), cwd);
+            }
             if !capture_stages.is_effective_enabled(crate::stages::StageId::Capture) {
                 continue;
             }

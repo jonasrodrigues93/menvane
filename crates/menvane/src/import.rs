@@ -270,6 +270,10 @@ where
             }
         };
 
+        if let Some(store) = &store {
+            crate::capture::apply_hook_workspaces(store, &mut events)?;
+        }
+
         if let Some(key) = &project_key {
             filter_by_project(&mut events, key);
         }
@@ -359,7 +363,11 @@ where
                         break;
                     }
                     if let Some(evs) = session_map.remove(s_id) {
-                        let ins = store.as_mut().unwrap().append(&evs)?;
+                        let store = store.as_mut().unwrap();
+                        let ins = store.append(&evs)?;
+                        // Events stored before their directory was known get it on a new import.
+                        store.fill_missing_projects(&evs)?;
+                        store.fill_from_session_start(&agent_name, s_id)?;
                         let already = evs.len() - ins;
                         agent_inserted += ins;
                         agent_already += already;
@@ -748,6 +756,49 @@ mod tests {
         let r_all = run(&paths, &config, ImportOpts { all: true, from: vec!["opencode".into()], ..Default::default() })
             .unwrap();
         assert_eq!(r_all.total_inserted, 1); // s_old part
+    }
+
+    #[test]
+    fn reimport_fills_antigravity_projects_and_hook_workspace_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("gemini/antigravity");
+        let logs = app.join("brain/conv_1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let step = serde_json::json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "created_at": "2026-01-01T10:00:00Z", "content": "<USER_REQUEST>hello</USER_REQUEST>"});
+        std::fs::write(logs.join("transcript_full.jsonl"), step.to_string()).unwrap();
+
+        let paths = Paths { data_dir: dir.path().join("data"), state_dir: dir.path().join("state") };
+        let mut config = AppConfig::default();
+        config.capture.antigravity_path = dir.path().join("gemini").display().to_string();
+        let opts = || ImportOpts { all: true, from: vec!["antigravity".into()], ..Default::default() };
+        let cwd_of_turn = || {
+            let store = crate::capture::open_store(&paths).unwrap();
+            let event = store.events().unwrap().remove(0);
+            (event.cwd, event.project_name)
+        };
+
+        run(&paths, &config, opts()).unwrap();
+        assert_eq!(cwd_of_turn(), (None, None));
+
+        let conn = rusqlite::Connection::open(app.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries(conversation_id TEXT, workspace_uris TEXT);
+             INSERT INTO conversation_summaries VALUES('conv_1','[\"file:///work/from-db\"]');",
+        )
+        .unwrap();
+        run(&paths, &config, opts()).unwrap();
+        assert_eq!(cwd_of_turn(), (Some("/work/from-db".into()), Some("from-db".into())));
+
+        let other = Paths { data_dir: dir.path().join("data2"), state_dir: dir.path().join("state2") };
+        std::fs::create_dir_all(&other.data_dir).unwrap();
+        crate::capture::open_store(&other)
+            .unwrap()
+            .set_session_workspace("antigravity", "conv_1", "/work/from-hook")
+            .unwrap();
+        run(&other, &config, opts()).unwrap();
+        let event = crate::capture::open_store(&other).unwrap().events().unwrap().remove(0);
+        assert_eq!(event.cwd.as_deref(), Some("/work/from-hook"));
     }
 
     #[test]

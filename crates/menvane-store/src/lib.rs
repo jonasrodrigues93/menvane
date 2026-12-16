@@ -461,6 +461,13 @@ impl Store {
                 "CREATE TABLE IF NOT EXISTS session_starts (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, session_id TEXT NOT NULL, project_id TEXT, delivered_at_ms INTEGER NOT NULL, text TEXT NOT NULL);",
             )?;
         }
+        // Workspace each session's hooks reported, added after schema version 2 without a bump.
+        {
+            let _gate = write_gate();
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS session_workspaces (agent TEXT NOT NULL, session_id TEXT NOT NULL, cwd TEXT NOT NULL, PRIMARY KEY(agent, session_id));",
+            )?;
+        }
         // MCP tool calls, added after schema version 2 without a bump.
         {
             let _gate = write_gate();
@@ -648,6 +655,50 @@ impl Store {
         tx.commit()?;
         Ok(stale.len())
     }
+    pub fn set_session_workspace(&self, agent: &str, session_id: &str, cwd: &str) -> rusqlite::Result<()> {
+        let _gate = write_gate();
+        self.connection.execute(
+            "INSERT INTO session_workspaces(agent, session_id, cwd) VALUES (?1, ?2, ?3) ON CONFLICT(agent, session_id) DO UPDATE SET cwd=excluded.cwd",
+            params![agent, session_id, cwd],
+        )?;
+        Ok(())
+    }
+
+    pub fn session_workspace(&self, agent: &str, session_id: &str) -> rusqlite::Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT cwd FROM session_workspaces WHERE agent=?1 AND session_id=?2",
+                params![agent, session_id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Gives a project to stored events that have none, from the same events read again.
+    pub fn fill_missing_projects(&mut self, events: &[TranscriptEvent]) -> rusqlite::Result<usize> {
+        let (_gate, tx) = self.write_transaction()?;
+        let mut filled = 0;
+        {
+            let mut stmt = tx.prepare("UPDATE events SET data=json_set(data, '$.cwd', ?2, '$.project_id', ?3, '$.project_name', ?4) WHERE source_key=?1 AND json_extract(data, '$.project_id') IS NULL")?;
+            for event in events.iter().filter(|event| event.project_id.is_some()) {
+                filled += stmt.execute(params![event.source_key, event.cwd, event.project_id, event.project_name])?;
+            }
+        }
+        tx.commit()?;
+        Ok(filled)
+    }
+
+    /// Gives a session's events without a project the one recorded when its episode index was delivered.
+    pub fn fill_from_session_start(&mut self, agent: &str, session_id: &str) -> rusqlite::Result<usize> {
+        let (_gate, tx) = self.write_transaction()?;
+        let filled = tx.execute(
+            "UPDATE events SET data=json_set(events.data, '$.project_id', s.project_id, '$.project_name', s.project_name) FROM (SELECT project_id, project_name FROM session_starts WHERE agent=?1 AND session_id=?2 AND project_id IS NOT NULL ORDER BY id DESC LIMIT 1) AS s WHERE events.agent=?1 AND events.session_id=?2 AND json_extract(events.data, '$.project_id') IS NULL",
+            params![agent, session_id],
+        )?;
+        tx.commit()?;
+        Ok(filled)
+    }
+
     pub fn connection_mut(&mut self) -> &mut Connection {
         &mut self.connection
     }

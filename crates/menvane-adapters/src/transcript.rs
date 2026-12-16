@@ -313,6 +313,44 @@ fn codex_rows(
     Ok(out)
 }
 
+/// First workspace of a conversation in `conversation_summaries.db`, which sits in the app directory
+/// holding `brain/<session>/.system_generated/logs/<transcript>`.
+fn antigravity_workspace(transcript: &Path, session: &str) -> Option<String> {
+    let db = transcript.ancestors().nth(5)?.join("conversation_summaries.db");
+    let connection = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let uris: String = connection
+        .query_row("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id=?1", [session], |row| {
+            row.get(0)
+        })
+        .ok()?;
+    let uris: Vec<String> = serde_json::from_str(&uris).ok()?;
+    uris.iter().find_map(|uri| file_uri_path(uri))
+}
+
+fn file_uri_path(uri: &str) -> Option<String> {
+    let encoded = uri.strip_prefix("file://")?.as_bytes();
+    let mut decoded = Vec::with_capacity(encoded.len());
+    let mut i = 0;
+    while i < encoded.len() {
+        let escaped = (encoded[i] == b'%')
+            .then(|| encoded.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                decoded.push(byte);
+                i += 3;
+            }
+            None => {
+                decoded.push(encoded[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).ok().filter(|path| !path.is_empty())
+}
+
 pub fn antigravity(path: &Path, machine: &str, limit: usize) -> Result<Vec<TranscriptEvent>> {
     antigravity_rows(path, json_lines(path)?, machine, limit)
 }
@@ -330,11 +368,15 @@ fn antigravity_rows(
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let cwd = rows
-        .iter()
-        .flat_map(|(_, v)| v["tool_calls"].as_array().into_iter().flatten())
-        .find_map(|tc| tc["args"]["Cwd"].as_str())
-        .map(str::to_string)
+    // The workspace Antigravity recorded for the conversation wins: a command's `Cwd` may be outside it,
+    // and many conversations run no command at all.
+    let cwd = antigravity_workspace(path, &session)
+        .or_else(|| {
+            rows.iter()
+                .flat_map(|(_, v)| v["tool_calls"].as_array().into_iter().flatten())
+                .find_map(|tc| tc["args"]["Cwd"].as_str())
+                .map(str::to_string)
+        })
         .or_else(|| {
             rows.iter().find_map(|(_, v)| {
                 let content = v["content"].as_str()?;
@@ -1273,5 +1315,24 @@ mod live_tests {
         ];
         let events = antigravity_rows(Path::new("root/a/b/transcript_full.jsonl"), rows, "m", 100).unwrap();
         assert_eq!(events.iter().filter(|e| e.kind == EventKind::UserInput).count(), 1);
+    }
+
+    #[test]
+    fn antigravity_workspace_beats_command_cwd() {
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("brain/s1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let transcript = logs.join("transcript_full.jsonl");
+        let call = json!({"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"Cwd":"/from-command"}}]});
+        std::fs::write(&transcript, call.to_string()).unwrap();
+        assert_eq!(antigravity(&transcript, "m", 100).unwrap()[0].cwd.as_deref(), Some("/from-command"));
+
+        let conn = Connection::open(temp.path().join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries(conversation_id TEXT, workspace_uris TEXT);
+             INSERT INTO conversation_summaries VALUES('s1','[\"file:///work/my%20app\"]');",
+        )
+        .unwrap();
+        assert_eq!(antigravity(&transcript, "m", 100).unwrap()[0].cwd.as_deref(), Some("/work/my app"));
     }
 }

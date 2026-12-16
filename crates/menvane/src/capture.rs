@@ -29,6 +29,24 @@ pub fn open_store(paths: &Paths) -> Result<Store> {
     })?;
     Ok(store)
 }
+/// Replaces the directory read from the transcript with the workspace the session's hooks reported.
+pub(crate) fn apply_hook_workspaces(store: &Store, events: &mut [TranscriptEvent]) -> Result<()> {
+    let mut sessions = std::collections::HashMap::new();
+    for event in events {
+        let key = (event.agent.clone(), event.session_id.clone());
+        if !sessions.contains_key(&key) {
+            let cwd = store.session_workspace(&key.0, &key.1)?;
+            let project = cwd.as_deref().and_then(|cwd| menvane_adapters::identity::resolve(cwd, &event.machine));
+            sessions.insert(key.clone(), cwd.zip(project));
+        }
+        if let Some((cwd, project)) = &sessions[&key] {
+            event.cwd = Some(cwd.clone());
+            event.project_id = Some(project.key.clone());
+            event.project_name = Some(project.name.clone());
+        }
+    }
+    Ok(())
+}
 pub fn machine() -> String {
     std::fs::read_to_string("/etc/machine-id")
         .map(|s| s.trim().to_string())
@@ -145,7 +163,8 @@ pub fn live_with_session(
     let machine = machine();
     let mut inserted = 0;
     for agent in agents {
-        let events = reader.scan_session(agent, &read_config(config), &machine, session_id)?;
+        let mut events = reader.scan_session(agent, &read_config(config), &machine, session_id)?;
+        apply_hook_workspaces(&store, &mut events)?;
         let filtered = events.into_iter().filter_map(|e| filter(e, config, &redact)).collect::<Vec<_>>();
         inserted += store.append(&filtered)?;
     }

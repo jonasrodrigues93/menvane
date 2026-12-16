@@ -12,6 +12,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- Antigravity sessions are recorded with their project: the workspace reported by its hooks, or the one in `conversation_summaries.db`, now takes precedence over the directory guessed from the transcript. Run `menvane import --from antigravity --all` to fill the project of turns already stored.
 - The activity page's "Só com injeção" filter now runs in the database query, so the 100-entry limit counts only the entries shown instead of hiding most of them.
 - Antigravity now receives the session start index: the `SessionStart` hook is registered (run `menvane connect antigravity` again).
 
