@@ -544,6 +544,14 @@ fn opencode_query(
             })?
             .collect::<rusqlite::Result<_>>()?
     };
+    let mut v2_parts =
+        if v2 && opencode_table_exists(&conn, "session_part")? {
+            Some(conn.prepare(
+                "SELECT ordinal,data FROM session_part WHERE session_id=?1 AND message_id=?2 ORDER BY ordinal",
+            )?)
+        } else {
+            None
+        };
     for (session, parent, cwd, compact, created, version) in rows {
         let subagent_in_range = match since {
             Some(s) => {
@@ -606,7 +614,7 @@ fn opencode_query(
             })?;
             for message in messages {
                 let (id, kind, ts, data) = message?;
-                let data: Value = serde_json::from_str(&data)?;
+                let mut data: Value = serde_json::from_str(&data)?;
                 if kind == "user" {
                     if parent.is_none() {
                         let content = field(&data, "text");
@@ -626,13 +634,29 @@ fn opencode_query(
                         }
                     }
                 } else if kind == "assistant" {
-                    for (index, part) in data["content"].as_array().into_iter().flatten().enumerate() {
+                    let mut message_parts = Vec::new();
+                    if let Some(stmt) = &mut v2_parts {
+                        let parts = stmt.query_map(rusqlite::params![session, id], |row| {
+                            Ok((row.get::<_, usize>(0)?, row.get::<_, String>(1)?))
+                        })?;
+                        for part in parts {
+                            let (ordinal, data) = part?;
+                            message_parts.push((ordinal, serde_json::from_str(&data)?));
+                        }
+                    }
+                    // Older V2 messages can still carry inline parts in the same database.
+                    if message_parts.is_empty()
+                        && let Value::Array(parts) = data["content"].take()
+                    {
+                        message_parts.extend(parts.into_iter().enumerate());
+                    }
+                    for (index, part) in message_parts {
                         let key = format!("{id}:{index}");
                         let (event_kind, content, call) = match part["type"].as_str() {
                             Some("text") if part["synthetic"] != true => {
-                                (EventKind::Response, field(part, "text"), None)
+                                (EventKind::Response, field(&part, "text"), None)
                             }
-                            Some("reasoning") => (EventKind::Reasoning, field(part, "text"), None),
+                            Some("reasoning") => (EventKind::Reasoning, field(&part, "text"), None),
                             Some("tool") => {
                                 let call = part["id"].as_str().map(str::to_string);
                                 let call_ts = part["time"]["created"].as_i64().unwrap_or(ts);
@@ -645,7 +669,7 @@ fn opencode_query(
                                     format!("{key}:call"),
                                     call_ts,
                                     EventKind::ToolCall,
-                                    format!("{} {}", field(part, "name"), field(&part["state"], "input")),
+                                    format!("{} {}", field(&part, "name"), field(&part["state"], "input")),
                                     call.clone(),
                                 ));
                                 (
@@ -1199,6 +1223,32 @@ mod live_tests {
         assert!(events.iter().any(|e| e.kind == EventKind::Response && e.content == "done"));
         assert!(events.iter().any(|e| e.kind == EventKind::Response && e.content == "child done"));
         assert!(!events.iter().any(|e| e.content == "delegated prompt"));
+    }
+
+    #[test]
+    fn opencode_v2_reads_split_and_inline_parts_with_stable_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("opencode.db");
+        let conn = Connection::open(&db).unwrap();
+        v2_fixture(&conn);
+        let inline = opencode(&db, "machine", 100).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_part(message_id TEXT,session_id TEXT,ordinal INTEGER,type TEXT,call_id TEXT,time_created INTEGER,time_updated INTEGER,data TEXT,PRIMARY KEY(message_id,ordinal));
+             INSERT INTO session_part
+                 SELECT m.id,m.session_id,p.key,json_extract(p.value,'$.type'),json_extract(p.value,'$.id'),
+                        m.time_created,m.time_updated,p.value
+                 FROM session_message m, json_each(m.data,'$.content') p WHERE m.id='a' ORDER BY p.key DESC;
+             UPDATE session_message SET data=json_set(data,'$.content',json('[]')) WHERE id='a';",
+        ).unwrap();
+
+        let split = opencode(&db, "machine", 100).unwrap();
+        assert_eq!(split, inline);
+
+        let updated = opencode_query(&db, "machine", 100, Some(20), true, Some("new")).unwrap();
+        assert_eq!(
+            updated,
+            split.into_iter().filter(|event| event.source_key.starts_with("opencode:new:a:")).collect::<Vec<_>>()
+        );
     }
 
     #[test]
