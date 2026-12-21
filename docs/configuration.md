@@ -386,18 +386,18 @@ Rules for transforming turns into structured front-matter episodes via LLM, cont
 - **When `false`:** Extracted episodes are not generated; turns remain queued until extraction is re-enabled.
 
 ### `extraction.max_input_chars`
-- **Role:** Maximum character limit of event **content** (clean text, excluding project/date headers) sent to the extraction LLM. When exceeded, content is reduced before failing: `extraction.tool_output_cap_chars` is applied; then command/output pairs from the middle of the turn are discarded (largest first), preserving user requests and final outcome; only then is the remaining largest text sliced. Fails only if it still cannot fit.
-- **Default:** `32000`.
-- **Effect of increasing:** Provides more context from long sessions to the LLM.
-- **Effect of decreasing:** Saves tokens and speeds up inference.
+- **Role:** Safety ceiling on the characters sent to the extraction LLM for one episode. Nothing is dropped to fit: every user request, command, output and reply goes in, in order. Only a command or tool output longer than 1,500 characters is clipped, keeping its first and last 700 characters with a marker that states how many characters were omitted. When the input still exceeds the ceiling, the extraction fails (and the turn goes to review after the usual attempts) instead of being cut silently.
+- **Default:** `800000`.
+- **Effect of increasing:** Lets longer sessions through; set it from the context window of the extraction model.
+- **Effect of decreasing:** Fails long sessions earlier and saves tokens.
 - **Validation:** Must be greater than 0.
 
-### `extraction.tool_output_cap_chars`
-- **Role:** Character cap per tool output in the extraction LLM input (excess is truncated and marked with `[…truncated]`).
-- **Default:** `4000`.
-- **Effect of increasing:** Preserves more output detail, occupying more of `extraction.max_input_chars`.
-- **Effect of decreasing:** Leaves room for more events per turn.
-- **Validation:** Must be greater than 0.
+### `extraction.language`
+- **Role:** Language of the episode title, objective, summary and body. The extraction prompt states it through the `{language}` placeholder. Code, identifiers, paths, commands and error strings are kept verbatim.
+- **Default:** `en`.
+- **Values:** `en` (English), `pt-BR` (Brazilian Portuguese), `es` (Spanish), `fr` (French), `de` (German), `it` (Italian).
+- **Effect of changing:** Applies to the next extractions; episodes already generated keep their language. A customized extraction prompt without `{language}` is used as written.
+- **Validation:** Must be one of the values above.
 
 
 ---

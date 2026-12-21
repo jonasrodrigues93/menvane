@@ -2330,7 +2330,7 @@ function settingsSectionPaths(sec, meta) {
     case 'models': return [...starts('embeddings.', 'chat.'), ...['search_result', 'document'].map((key) => `embedding_prefixes.${key}`)];
     case 'agents': return [...starts('capture.'), 'daemon.capture_timeout_ms'];
     case 'pipeline': return [...starts('pipeline.'), 'extraction.enabled', 'turns.inactivity_secs', 'daemon.sqlite_busy_timeout_ms'];
-    case 'extraction': return ['extraction.max_input_chars', 'extraction.tool_output_cap_chars'];
+    case 'extraction': return ['extraction.language', 'extraction.max_input_chars'];
     case 'recall': return starts('recall.');
     case 'delivery': return ['delivery.episode_index_limit', 'delivery.related_enabled', 'delivery.related_limit', 'delivery.related_threshold', 'delivery.token_budget', 'delivery.token_chars', 'delivery.timeout_ms', 'daemon.inject_timeout_ms', 'search.result_limit'];
     case 'interface': return ['ui.port'];
@@ -2404,8 +2404,8 @@ const HELP = {
   'pipeline.max_infra_attempts': ['Falhas de infraestrutura por turno', 'Quando uma chamada ao modelo falha por infraestrutura (HTTP 4xx/5xx, timeout, conexão), o sistema consulta o servidor sem inferência (GET /v1/models). Se o servidor está fora do ar ou o modelo não está carregado, a falha é GLOBAL: o job só pausa e nunca é contado, então uma queda longa do llama nunca manda turnos para revisão. Se o servidor está saudável e o job ainda assim falha, a falha é ESPECÍFICA DO TURNO (por exemplo, uma entrada que sempre estoura o tempo): cada ocorrência conta, e ao chegar neste limite o turno vai para revisão.'],
   'pipeline.job_preview_events': ['Eventos no resumo da falha', 'Quantos eventos a tela Revisão mostra no resumo de "Falha de processamento".'],
   'pipeline.job_preview_chars': ['Caracteres por trecho', 'Máximo de caracteres de cada trecho no resumo de "Falha de processamento".'],
-  'extraction.max_input_chars': ['Entrada máxima da extração', 'Caracteres do conteúdo dos eventos enviados ao LLM de extração. Ao exceder, o conteúdo é reduzido (teto por saída, depois pares comando/saída do meio, por fim o maior trecho) antes de falhar. Não há extração em janelas: turnos gigantes perdem trechos do meio.'],
-  'extraction.tool_output_cap_chars': ['Teto por saída de ferramenta', 'Máximo de caracteres de cada saída de ferramenta na entrada da extração; o excedente é cortado e marcado com […truncado].'],
+  'extraction.max_input_chars': ['Entrada máxima da extração', 'Teto de caracteres enviados ao LLM de extração por episódio. Nada é descartado: só comandos e saídas longos (mais de 1.500 caracteres) perdem o miolo, com uma marca dizendo quanto foi omitido. Acima do teto a extração falha e o turno vai para revisão, em vez de ser cortado em silêncio. Ajuste conforme a janela de contexto do modelo.'],
+  'extraction.language': ['Idioma dos episódios', 'Idioma em que o modelo escreve título, objetivo, resumo e corpo dos episódios. Vale para as próximas extrações; os episódios já gerados não mudam. Código, caminhos, comandos e erros ficam como estão.'],
   'recall.candidates': ['Candidatos por busca', 'Quantos episódios de cada lista (sentido e termo exato) entram na combinação do recall. Vale para a injeção por prompt e para a busca.'],
   'recall.rrf_k': ['Constante do RRF', 'Suaviza a combinação das posições: cada lista soma 1/(k + posição). Valores maiores dão menos diferença entre as primeiras posições.'],
   'recall.project_boost': ['Reforço do projeto', 'Somado à nota de um episódio do mesmo projeto. É um desempate, não um filtro: um episódio de outro projeto que casa muito melhor ainda vence.'],
@@ -3138,9 +3138,12 @@ class SettingsPage {
   }
 
   secExtraction() {
-    return [this.panel('Limites da extração', 'Controlam quanto conteúdo de cada turno chega ao modelo.',
-      this.field('extraction.max_input_chars', this.numberControl('extraction.max_input_chars')),
-      this.field('extraction.tool_output_cap_chars', this.numberControl('extraction.tool_output_cap_chars')))];
+    return [
+      this.panel('Idioma', 'Língua em que os episódios são escritos.',
+        this.field('extraction.language', this.selectControl('extraction.language'))),
+      this.panel('Limite da extração', 'Teto de segurança do conteúdo de cada turno enviado ao modelo.',
+        this.field('extraction.max_input_chars', this.numberControl('extraction.max_input_chars'))),
+    ];
   }
 
   // ------------------------------------------------------------ Entrega

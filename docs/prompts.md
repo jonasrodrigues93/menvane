@@ -26,7 +26,7 @@ The active prompt templates are:
 - **Language:** The `reason` is written in Brazilian Portuguese.
 
 ### 2.2 `extraction.md` (episode extraction)
-- **Role:** Distills all events of a closed continuation chain into a focused episode.
+- **Role:** Narrates what happened in a closed continuation chain as a focused episode: what was asked, done and found, and how it ended, without the noise of the log.
 - **Input:** The normalized event stream of the chain, with stable headers that the extraction parser depends on: `Projeto:` and `Data do turno:`, then `Pedidos do usuário, em ordem:` (the numbered user requests, from which the objective is written), then one `===== TURNO n =====` block per turn with its events labelled `[eN] Usuário:`, `[eN] Comando:`, `[eN] Saída de eM:` and `[eN] Resposta:`.
 - **Output contract:** Markdown document with YAML front matter:
   ```markdown
@@ -37,7 +37,7 @@ The active prompt templates are:
   ---
   Markdown narrative body detailing commands, outputs, and findings.
   ```
-- **Language:** The prompt asks for titles and body prose in English, whatever the language of the input. Code, identifiers, paths, commands and error strings are kept verbatim.
+- **Language:** The prompt asks for the title, objective, summary and body in the language selected in `extraction.language` (English by default), whatever the language of the input. The `{language}` placeholder is replaced by the language name before the call. Code, identifiers, paths, commands and error strings are kept verbatim.
 
 ### 2.3 `delivery_episodes.md` (session start template)
 - **Role:** Formatting template for the session start index (`<menvane-episodes>`).

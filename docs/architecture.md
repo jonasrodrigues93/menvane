@@ -70,7 +70,7 @@ The data model is organized into two layers:
 ### 3.3 Continuation Chaining and Episode Extraction
 - Closed turns are evaluated by `prompts/chain.md` using the previous final reply and the new user request.
 - When a chain closes, `prompts/extraction.md` extracts an episode from the unified event sequence. Chains without a reply and tool call, or with a short reply and no tool call, are discarded before extraction (see [pipeline](pipeline.md#1-stages-and-stage-switches)).
-- Input adheres to `extraction.max_input_chars`, prioritizing user prompts and tool commands over oversized tool outputs.
+- The input keeps every event of the chain; only commands and tool outputs longer than 1,500 characters are clipped to their two ends. Input above `extraction.max_input_chars` fails instead of being cut.
 
 ### 3.4 Synchronous Delivery and Recall
 - **Session start:** The session's context (its project, or its host and folder) gets an index of its most recent episodes, limited by `delivery.episode_index_limit` and `delivery.token_budget`. No embedding is needed.

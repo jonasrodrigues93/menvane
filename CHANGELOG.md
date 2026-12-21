@@ -6,9 +6,15 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Added
 
-- Command outputs sent to episode extraction are capped at 10 lines, preserving the beginning and end with an omission marker.
+- Episodes are written in the language set in `extraction.language` (English by default), with a new select on the extraction settings page.
+- Commands and tool outputs longer than 1,500 characters are sent to episode extraction with their first and last 700 characters and a marker stating how much was omitted.
 - Model endpoints accept `paths` and `headers`, for APIs with the OpenAI-compatible contract at another address or with another authentication header (corporate gateways, Azure OpenAI).
 - The activity page lists the calls agents make to the MCP tools (`search_episodes`, `get_episode`, `open_turn`), with the client and the `Mcp-Session-Id` when the client sends one.
+
+### Changed
+
+- Episode extraction no longer drops events to fit: the whole chain is sent, and `extraction.max_input_chars` (now 800000) is a ceiling that fails the extraction instead of cutting the input. `extraction.tool_output_cap_chars` was removed.
+- The extraction prompt narrates what happened in the session, with its detail proportional to its importance for the outcome, instead of listing decisions and references.
 
 ### Fixed
 

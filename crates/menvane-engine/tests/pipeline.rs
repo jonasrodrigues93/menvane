@@ -132,7 +132,6 @@ fn config() -> PipelineConfig {
         retry_interval_ms: 0,
         max_attempts: 5,
         max_infra_attempts: 12,
-        tool_output_cap_chars: 4000,
         section_max_chars: 2000,
     }
 }
@@ -363,8 +362,7 @@ fn hundreds_of_events_fit_as_clean_text() {
     let fake = Fake::new(true, false);
     let gw = gateway(fake.clone());
     let mut cfg = config();
-    cfg.max_input_chars = 8_000;
-    cfg.tool_output_cap_chars = 100;
+    cfg.max_input_chars = 1_000_000;
     assert!(pipeline::process_one(&db, &gw, &cfg, 1, 2).unwrap());
     let input = fake.last_input.lock().unwrap().clone();
     assert!(
@@ -378,9 +376,9 @@ fn hundreds_of_events_fit_as_clean_text() {
     assert!(input.contains("[e0] Usuário:\nPublique a imagem no registry"));
     assert!(input.contains("[e599] Comando:\ndocker push img:299"));
     assert!(input.contains("[e600] Saída de e599:"));
-    assert!(input.contains("[… omitidos"));
+    assert!(input.contains("[e1] Comando:\ndocker push img:0"), "nothing is dropped from the middle");
     assert!(!input.contains("tool_call_id") && !input.contains("\"source_key\""));
-    assert!(input.chars().count() < cfg.max_input_chars + 400);
+    assert!(input.chars().count() < cfg.max_input_chars);
     assert!(Store::open(&db).unwrap().episode("u").unwrap().is_some(), "turn extracted: {:?}", job_state(&db));
 }
 

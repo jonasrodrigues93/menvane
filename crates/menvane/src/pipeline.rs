@@ -10,6 +10,12 @@ use std::{
     time::Duration,
 };
 
+/// The extraction prompt with the output language filled in. A customized prompt without the placeholder is
+/// used as written.
+fn extraction_prompt(prompt: &str, language: &str) -> String {
+    prompt.replace("{language}", language)
+}
+
 /// One extraction worker. Workers are numbered; those at or above `pipeline.concurrency` retire themselves.
 fn extraction_worker(
     index: usize,
@@ -36,12 +42,11 @@ fn extraction_worker(
         let prompt = |name: &str| loaded.prompt(name).map(str::to_string).unwrap_or_default();
         let extraction = PipelineConfig {
             max_input_chars: config.extraction.max_input_chars,
-            prompt: prompt("extraction"),
+            prompt: extraction_prompt(&prompt("extraction"), config.extraction.language_name().unwrap_or("English")),
             chain_prompt: prompt("chain"),
             retry_interval_ms: config.pipeline.retry_interval_ms as i64,
             max_attempts: config.pipeline.max_attempts,
             max_infra_attempts: config.pipeline.max_infra_attempts,
-            tool_output_cap_chars: config.extraction.tool_output_cap_chars,
             section_max_chars: config.recall.section_max_chars,
         };
         let guard = stages.extract.enter(None);

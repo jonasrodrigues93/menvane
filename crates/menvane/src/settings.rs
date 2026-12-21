@@ -207,6 +207,7 @@ fn bounds(path: &str, value: &Value) -> (Option<f64>, Option<f64>, Option<f64>) 
 fn choices(path: &str) -> Option<&'static [&'static str]> {
     match path {
         "chat.response_format" => Some(&["json_schema", "json_object"]),
+        "extraction.language" => Some(&["en", "pt-BR", "es", "fr", "de", "it"]),
         _ => None,
     }
 }
@@ -529,6 +530,12 @@ mod tests {
         let found = overrides(&changed, &defaults);
         assert_eq!(found.into_iter().collect::<Vec<_>>(), vec![("delivery.episode_index_limit".to_string(), json!(9))]);
         assert!(overrides(&defaults, &defaults).is_empty());
+    }
+
+    #[test]
+    fn language_choices_match_the_supported_languages() {
+        let slugs: Vec<&str> = crate::config::EXTRACTION_LANGUAGES.iter().map(|(slug, _)| *slug).collect();
+        assert_eq!(choices("extraction.language").unwrap(), slugs.as_slice());
     }
 
     #[test]

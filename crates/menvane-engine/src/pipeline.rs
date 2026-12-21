@@ -7,6 +7,7 @@ use std::path::Path;
 
 #[derive(Clone)]
 pub struct PipelineConfig {
+    /// Ceiling on the characters sent to the extraction model; a longer input fails instead of being cut.
     pub max_input_chars: usize,
     pub prompt: String,
     pub chain_prompt: String,
@@ -15,8 +16,6 @@ pub struct PipelineConfig {
     pub max_attempts: u32,
     /// Infrastructure failures specific to a turn (server healthy) before human review.
     pub max_infra_attempts: u32,
-    /// Cap on characters per tool output in LLM input.
-    pub tool_output_cap_chars: usize,
     /// Characters of a section (its heading and text) embedded for recall.
     pub section_max_chars: usize,
 }
@@ -33,19 +32,15 @@ pub fn validate_episode(episode: &Episode) -> Result<()> {
 }
 
 const TRUNCATED_MARK: &str = " […truncado]";
-const TOOL_OUTPUT_MAX_LINES: usize = 10;
-const TOOL_OUTPUT_HEAD_LINES: usize = 4;
-const TOOL_OUTPUT_TAIL_LINES: usize = TOOL_OUTPUT_MAX_LINES - TOOL_OUTPUT_HEAD_LINES - 1;
-const MIDDLE_TRUNCATED_MARK: &str = "[…truncado no meio…]";
+/// A command or tool output longer than this keeps only its two ends in the extraction input.
+const CLIP_CHARS: usize = 1500;
+const CLIP_HEAD_CHARS: usize = 700;
+const CLIP_TAIL_CHARS: usize = 700;
 
 struct InputEntry {
     index: usize,
     label: String,
     text: String,
-    user: bool,
-    call: bool,
-    tool_output: bool,
-    response: bool,
     turn_number: usize,
 }
 
@@ -58,35 +53,15 @@ fn truncate_chars(text: &str, max: usize) -> String {
     cut
 }
 
-fn truncate_middle_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
+/// Keeps the start and the end of a long text, with a marker that states how much was left out.
+fn clip_middle(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= CLIP_CHARS {
         return text.to_string();
     }
-    let marker_len = MIDDLE_TRUNCATED_MARK.chars().count();
-    if max <= marker_len {
-        return MIDDLE_TRUNCATED_MARK.chars().take(max).collect();
-    }
-    let kept = max - marker_len;
-    let head = kept.div_ceil(2);
-    let tail = kept - head;
-    let head: String = chars[..head].iter().collect();
-    let tail: String = chars[chars.len() - tail..].iter().collect();
-    format!("{head}{MIDDLE_TRUNCATED_MARK}{tail}")
-}
-
-fn truncate_tool_output(text: &str, max_chars: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let line_limited = if lines.len() > TOOL_OUTPUT_MAX_LINES {
-        let omitted = lines.len() - TOOL_OUTPUT_MAX_LINES + 1;
-        let mut kept = lines[..TOOL_OUTPUT_HEAD_LINES].join("\n");
-        kept.push_str(&format!("\n[… {omitted} linhas omitidas …]\n"));
-        kept.push_str(&lines[lines.len() - TOOL_OUTPUT_TAIL_LINES..].join("\n"));
-        kept
-    } else {
-        text.to_string()
-    };
-    truncate_middle_chars(&line_limited, max_chars)
+    let head: String = text.chars().take(CLIP_HEAD_CHARS).collect();
+    let tail: String = text.chars().skip(count - CLIP_TAIL_CHARS).collect();
+    format!("{head}\n[… {} caracteres omitidos …]\n{tail}", count - CLIP_HEAD_CHARS - CLIP_TAIL_CHARS)
 }
 
 fn tail_chars(text: &str, max: usize) -> String {
@@ -104,41 +79,18 @@ fn previous_reply_text(events: &[TranscriptEvent]) -> String {
         .unwrap_or_default()
 }
 
-fn entry_len(entry: &InputEntry) -> usize {
-    format!("[e{}] ", entry.index).chars().count() + entry.label.chars().count() + entry.text.chars().count() + 4
-}
-
-fn render_entries(entries: &[InputEntry], kept: &[bool]) -> String {
+fn render_entries(entries: &[InputEntry]) -> String {
     let mut out = String::new();
-    let mut omitted_from: Option<usize> = None;
-    let mut last_omitted = 0;
-    let flush = |out: &mut String, from: &mut Option<usize>, to: usize| {
-        if let Some(start) = from.take() {
-            let range = if start == to { format!("e{start}") } else { format!("e{start}–e{to}") };
-            out.push_str(&format!("[… omitidos {range} …]\n\n"));
-        }
-    };
     let mut last_turn = 0;
-    for (position, entry) in entries.iter().enumerate() {
-        if !kept[position] {
-            omitted_from.get_or_insert(entry.index);
-            last_omitted = entry.index;
-            continue;
-        }
-        flush(&mut out, &mut omitted_from, last_omitted);
+    for entry in entries {
         if entry.turn_number != last_turn {
             out.push_str(&format!("===== TURNO {} =====\n", entry.turn_number));
             last_turn = entry.turn_number;
         }
         out.push_str(&format!("[e{}] {}:\n{}\n\n", entry.index, entry.label, entry.text));
     }
-    flush(&mut out, &mut omitted_from, last_omitted);
     out
 }
-
-/// Characters kept per request and in total in the request list that heads the extraction input.
-const REQUEST_CHARS: usize = 300;
-const REQUESTS_CHARS: usize = 3000;
 
 /// The user's own requests, in order, as the only source of the episode objective. Subagent
 /// prompts and interruption markers are not requests.
@@ -148,32 +100,23 @@ fn request_list(events: &[TranscriptEvent]) -> String {
         .filter(|event| {
             event.kind == EventKind::UserInput && event.parent_session_id.is_none() && !is_interruption(event)
         })
-        .map(|event| truncate_chars(&event.content.split_whitespace().collect::<Vec<_>>().join(" "), REQUEST_CHARS))
+        .map(|event| event.content.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
     if requests.is_empty() {
         return String::new();
     }
     let mut out = String::from("Pedidos do usuário, em ordem:\n");
     for (number, request) in requests.iter().enumerate() {
-        let line = format!("{}. {request}\n", number + 1);
-        if out.chars().count() + line.chars().count() > REQUESTS_CHARS {
-            out.push_str(&format!("[… mais {} pedidos no registro]\n", requests.len() - number));
-            break;
-        }
-        out.push_str(&line);
+        out.push_str(&format!("{}. {request}\n", number + 1));
     }
     out.push('\n');
     out
 }
 
-fn bounded_input(
-    turns: &[Turn],
-    events: &[TranscriptEvent],
-    limit: usize,
-    tool_output_cap: usize,
-) -> Result<(String, Vec<String>)> {
+/// The extraction input: every event of the chain in order. Only long commands and long tool outputs are
+/// clipped (see `clip_middle`); nothing else is dropped. Fails when the result exceeds `limit` characters.
+fn bounded_input(turns: &[Turn], events: &[TranscriptEvent], limit: usize) -> Result<(String, Vec<String>)> {
     let requests = request_list(events);
-    let limit = limit.saturating_sub(requests.chars().count());
     let events: Vec<&TranscriptEvent> = events
         .iter()
         .filter(|event| match event.kind {
@@ -192,117 +135,36 @@ fn bounded_input(
         .enumerate()
         .flat_map(|(index, turn)| turn.event_source_keys.iter().map(move |key| (key.as_str(), index + 1)))
         .collect();
-    let mut entries: Vec<InputEntry> = events
+    let mut call_positions: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (position, event) in events.iter().enumerate() {
+        if event.kind == EventKind::ToolCall
+            && let Some(id) = event.tool_call_id.as_deref()
+        {
+            call_positions.entry(id).or_insert(position);
+        }
+    }
+    let entries: Vec<InputEntry> = events
         .iter()
         .enumerate()
         .map(|(index, event)| {
             let (label, text) = match event.kind {
                 EventKind::UserInput => ("Usuário".to_string(), event.content.clone()),
-                EventKind::ToolCall => ("Comando".to_string(), event.content.clone()),
+                EventKind::ToolCall => ("Comando".to_string(), clip_middle(&event.content)),
                 EventKind::Response => ("Resposta".to_string(), event.content.clone()),
-                EventKind::ToolOutput => {
-                    let call = events.iter().position(|other| {
-                        other.kind == EventKind::ToolCall
-                            && other.tool_call_id.is_some()
-                            && other.tool_call_id == event.tool_call_id
-                    });
-                    let label = call.map_or_else(|| "Saída".to_string(), |call| format!("Saída de e{call}"));
-                    (label, truncate_tool_output(&event.content, tool_output_cap))
-                }
                 _ => {
-                    let call = events.iter().position(|other| {
-                        other.kind == EventKind::ToolCall
-                            && other.tool_call_id.is_some()
-                            && other.tool_call_id == event.tool_call_id
-                    });
+                    let call = event.tool_call_id.as_deref().and_then(|id| call_positions.get(id));
                     let label = call.map_or_else(|| "Saída".to_string(), |call| format!("Saída de e{call}"));
-                    (label, event.content.clone())
+                    (label, clip_middle(&event.content))
                 }
             };
             InputEntry {
                 index,
                 label,
                 text,
-                user: event.kind == EventKind::UserInput,
-                call: event.kind == EventKind::ToolCall,
-                tool_output: event.kind == EventKind::ToolOutput,
-                response: event.kind == EventKind::Response,
                 turn_number: turn_numbers.get(event.source_key.as_str()).copied().unwrap_or(1),
             }
         })
         .collect();
-    let mut kept = vec![true; entries.len()];
-    let total = |entries: &[InputEntry], kept: &[bool]| -> usize {
-        let mut turns = std::collections::HashSet::new();
-        entries
-            .iter()
-            .zip(kept)
-            .filter(|(_, keep)| **keep)
-            .map(|(entry, _)| {
-                let separator = if turns.insert(entry.turn_number) {
-                    format!("===== TURNO {} =====\n", entry.turn_number).chars().count()
-                } else {
-                    0
-                };
-                separator + entry_len(entry)
-            })
-            .sum()
-    };
-    let protected_from = entries.len().saturating_sub(2);
-    let last_response = entries.iter().rposition(|entry| entry.response);
-    if total(&entries, &kept) > limit {
-        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
-        for (position, entry) in entries.iter().enumerate() {
-            if entry.user || position >= protected_from || last_response == Some(position) {
-                continue;
-            }
-            if entry.call {
-                let mut members = vec![position];
-                let call_id = events[position].tool_call_id.as_deref();
-                if let Some(output) = (position + 1..protected_from).find(|&other| {
-                    events[other].kind == EventKind::ToolOutput
-                        && call_id.is_some()
-                        && events[other].tool_call_id.as_deref() == call_id
-                }) {
-                    members.push(output);
-                }
-                groups.push((members.iter().map(|&m| entry_len(&entries[m])).sum(), members));
-            } else if !groups.iter().any(|(_, members)| members.contains(&position)) {
-                groups.push((entry_len(entry), vec![position]));
-            }
-        }
-        groups.sort_by(|a, b| b.0.cmp(&a.0).then(a.1[0].cmp(&b.1[0])));
-        for (_, members) in groups {
-            if total(&entries, &kept) <= limit {
-                break;
-            }
-            for member in members {
-                kept[member] = false;
-            }
-        }
-    }
-    while total(&entries, &kept) > limit {
-        let excess = total(&entries, &kept) - limit;
-        let Some(entry) = entries
-            .iter_mut()
-            .zip(&kept)
-            .filter(|(_, keep)| **keep)
-            .map(|(entry, _)| entry)
-            .max_by_key(|entry| entry.text.chars().count())
-        else {
-            bail!("limite de entrada insuficiente para o conteúdo do turno");
-        };
-        let len = entry.text.chars().count();
-        if len == 0 {
-            bail!("limite de entrada insuficiente para o conteúdo do turno");
-        }
-        let max = len.saturating_sub(excess);
-        entry.text = if entry.tool_output {
-            truncate_middle_chars(&entry.text, max)
-        } else {
-            entry.text.chars().take(max).collect()
-        };
-    }
     let header = format!(
         "Projeto: {}\nData do turno: {}\n\n",
         first.project_name.as_deref().or(first.project_id.as_deref()).unwrap_or("(sem projeto)"),
@@ -316,7 +178,12 @@ fn bounded_input(
     } else {
         header
     };
-    Ok((format!("{header}{requests}{}", render_entries(&entries, &kept).trim_end()), source_keys))
+    let input = format!("{header}{requests}{}", render_entries(&entries).trim_end());
+    let size = input.chars().count();
+    if size > limit {
+        bail!("entrada da extração com {size} caracteres excede extraction.max_input_chars ({limit})");
+    }
+    Ok((input, source_keys))
 }
 
 /// Reply lines at or below which a chain without tool calls has nothing to remember.
@@ -533,7 +400,7 @@ fn run_job(store: &mut Store, gateway: &Gateway, config: &PipelineConfig, job: &
             member.event_source_keys =
                 store.turn_individual_with_events(&member.id)?.context("chain member missing")?.0.event_source_keys;
         }
-        let (input, _) = bounded_input(&turns, &events, config.max_input_chars, config.tool_output_cap_chars)?;
+        let (input, _) = bounded_input(&turns, &events, config.max_input_chars)?;
         let call_start = crate::now_ms();
         let outcome_result = gateway.chat_text(&config.prompt, &input, Priority::Pipeline);
         let outcome = match outcome_result {
@@ -745,7 +612,7 @@ mod tests {
             turn.event_source_keys.push(event.source_key.clone());
         }
         events.extend([reply, thought, child]);
-        let (input, keys) = bounded_input(&[turn.clone()], &events, 10_000, 1_000).unwrap();
+        let (input, keys) = bounded_input(&[turn.clone()], &events, 10_000).unwrap();
         assert!(!input.contains("private thinking") && !input.contains("subagent answer"));
         assert_eq!(keys, ["u", "call", "out", "reply"]);
         assert!(input.starts_with(
@@ -759,32 +626,29 @@ mod tests {
     }
 
     #[test]
-    fn extraction_tool_outputs_keep_four_head_lines_marker_and_five_tail_lines() {
+    fn long_commands_and_outputs_keep_both_ends_and_say_how_much_was_left_out() {
         let (turn, mut events) = turn();
-        let output = &mut events[2];
-        output.content = (1..=14).map(|n| format!("linha {n}")).collect::<Vec<_>>().join("\n");
-
-        let (input, _) = bounded_input(&[turn], &events, 10_000, 4_000).unwrap();
+        events[1].content = format!("{}MIDDLE{}", "a".repeat(2_000), "z".repeat(2_000));
+        events[2].content = (1..=400).map(|n| format!("linha {n}")).collect::<Vec<_>>().join("\n");
+        let (input, _) = bounded_input(&[turn], &events, 100_000).unwrap();
+        let call = input.split("[e1] Comando:\n").nth(1).unwrap().split("\n\n").next().unwrap();
+        assert!(call.starts_with(&"a".repeat(CLIP_HEAD_CHARS)));
+        assert!(call.ends_with(&"z".repeat(CLIP_TAIL_CHARS)));
+        assert!(call.contains("[… 2606 caracteres omitidos …]") && !call.contains("MIDDLE"));
         let output = input.split("[e2] Saída de e1:\n").nth(1).unwrap();
-        let output = output.lines().take(10).collect::<Vec<_>>();
-        assert_eq!(output.len(), TOOL_OUTPUT_MAX_LINES);
-        assert_eq!(&output[..4], ["linha 1", "linha 2", "linha 3", "linha 4"]);
-        assert_eq!(output[4], "[… 5 linhas omitidas …]");
-        assert_eq!(&output[5..], ["linha 10", "linha 11", "linha 12", "linha 13", "linha 14"]);
+        assert!(output.starts_with("linha 1\n") && output.trim_end().ends_with("linha 400"));
+        assert!(output.contains("caracteres omitidos"));
     }
 
     #[test]
-    fn extraction_tool_output_character_cap_keeps_both_ends() {
-        let text = format!("{}MID{}", "a".repeat(80), "z".repeat(80));
-        let clipped = truncate_tool_output(&text, 40);
-        assert_eq!(clipped.chars().count(), 40);
-        assert!(clipped.starts_with(&"a".repeat(10)));
-        assert!(clipped.contains(MIDDLE_TRUNCATED_MARK));
-        assert!(clipped.ends_with(&"z".repeat(10)));
+    fn clip_middle_leaves_short_text_whole() {
+        let text = "x".repeat(CLIP_CHARS);
+        assert_eq!(clip_middle(&text), text);
+        assert_ne!(clip_middle(&format!("{text}y")), format!("{text}y"));
     }
 
     #[test]
-    fn request_list_has_only_user_requests_and_is_bounded() {
+    fn request_list_has_only_user_requests_and_keeps_them_whole() {
         let (_, events) = turn();
         let mut subagent = events[0].clone();
         subagent.parent_session_id = Some("parent".into());
@@ -796,14 +660,14 @@ mod tests {
         let list = request_list(&[events[0].clone(), subagent, interrupted, second.clone()]);
         assert_eq!(list, "Pedidos do usuário, em ordem:\n1. u\n2. deploy again\n\n");
         assert_eq!(request_list(&events[1..]), "");
-        second.content = "x".repeat(1_000);
+        second.content = "x".repeat(5_000);
         let list = request_list(&vec![second; 20]);
-        assert!(list.chars().count() <= REQUESTS_CHARS + 40);
-        assert!(list.contains("[… mais"));
+        assert!(list.contains(&"x".repeat(5_000)), "requests are never cut");
+        assert_eq!(list.matches("\n").count(), 22);
     }
 
     #[test]
-    fn long_turns_fit_by_dropping_middle_and_capping_outputs() {
+    fn long_turns_keep_every_event_and_fail_above_the_ceiling() {
         let (mut turn, mut events) = turn();
         let template = events[1].clone();
         let output = events[2].clone();
@@ -825,16 +689,15 @@ mod tests {
         last_user.content = "obrigado, funcionou".into();
         events.push(last_user);
         turn.event_source_keys = events.iter().map(|e| e.source_key.clone()).collect();
-        let (input, keys) = bounded_input(&[turn.clone()], &events, 20_000, 100).unwrap();
-        assert!(input.chars().count() < 20_000 + 200);
+        let (input, keys) = bounded_input(&[turn.clone()], &events, 1_000_000).unwrap();
         assert_eq!(keys.len(), events.len());
-        assert!(input.contains("[e0] Usuário:"), "pedido inicial preservado");
-        assert!(
-            input.contains(&format!("[e{}] Usuário:\nobrigado, funcionou", events.len() - 1)),
-            "desfecho preservado"
-        );
-        assert!(input.contains("[… omitidos"));
-        assert!(input.contains(MIDDLE_TRUNCATED_MARK));
-        assert!(bounded_input(&[turn.clone()], &events, 10, 100).is_err());
+        assert!(!input.contains("omitidos e"), "no event is dropped");
+        for i in 0..300 {
+            assert!(input.contains(&format!("Comando:\ncmd {i}\n")), "cmd {i} kept");
+        }
+        assert!(input.contains(&format!("[e{}] Usuário:\nobrigado, funcionou", events.len() - 1)));
+        assert!(input.matches("caracteres omitidos").count() == 300, "each long output is clipped");
+        let error = bounded_input(&[turn.clone()], &events, 10_000).unwrap_err();
+        assert!(format!("{error:#}").contains("extraction.max_input_chars (10000)"), "{error:#}");
     }
 }

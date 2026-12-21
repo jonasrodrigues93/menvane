@@ -206,13 +206,32 @@ impl Default for PipelineConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ExtractionConfig {
     pub enabled: bool,
+    /// Ceiling on the characters sent to the extraction model. A longer input fails instead of being cut.
     pub max_input_chars: usize,
-    pub tool_output_cap_chars: usize,
+    /// Slug of the language the episodes are written in (see `EXTRACTION_LANGUAGES`).
+    pub language: String,
 }
 
 impl Default for ExtractionConfig {
     fn default() -> Self {
-        Self { enabled: true, max_input_chars: 32000, tool_output_cap_chars: 4000 }
+        Self { enabled: true, max_input_chars: 800_000, language: "en".into() }
+    }
+}
+
+/// Languages episodes can be written in: the slug stored in `extraction.language` and the name the prompt uses.
+pub const EXTRACTION_LANGUAGES: [(&str, &str); 6] = [
+    ("en", "English"),
+    ("pt-BR", "Brazilian Portuguese"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("it", "Italian"),
+];
+
+impl ExtractionConfig {
+    /// The language name for the prompt, or `None` when the slug is not a supported one.
+    pub fn language_name(&self) -> Option<&'static str> {
+        EXTRACTION_LANGUAGES.iter().find(|(slug, _)| *slug == self.language).map(|(_, name)| *name)
     }
 }
 
@@ -335,8 +354,11 @@ impl AppConfig {
         {
             bail!("pipeline: concorrência, intervalos e tentativas inválidos");
         }
-        if self.extraction.max_input_chars == 0 || self.extraction.tool_output_cap_chars == 0 {
-            bail!("extraction: limites de entrada devem ser maiores que zero");
+        if self.extraction.max_input_chars == 0 {
+            bail!("extraction.max_input_chars deve ser maior que zero");
+        }
+        if self.extraction.language_name().is_none() {
+            bail!("extraction.language desconhecido: {}", self.extraction.language);
         }
         self.embeddings.validate("embeddings")?;
         self.chat.validate("chat")?;
@@ -432,6 +454,20 @@ mod tests {
         assert!(parse(json!({"daemon": {"inject_timeout_ms": 0}})).validate().is_err());
         assert!(parse(json!({"turns": {"inactivity_secs": 0}})).validate().is_err());
         assert!(serde_json::from_value::<AppConfig>(json!({"daemon": {"unknown": 1}})).is_err());
+    }
+
+    #[test]
+    fn extraction_language_defaults_to_english_and_must_be_supported() {
+        let defaults = AppConfig::default();
+        assert_eq!(defaults.extraction.language, "en");
+        assert_eq!(defaults.extraction.language_name(), Some("English"));
+        assert_eq!(
+            parse(json!({"extraction": {"language": "pt-BR"}})).extraction.language_name(),
+            Some("Brazilian Portuguese")
+        );
+        assert!(parse(json!({"extraction": {"language": "klingon"}})).validate().is_err());
+        assert!(parse(json!({"extraction": {"max_input_chars": 0}})).validate().is_err());
+        assert!(serde_json::from_value::<AppConfig>(json!({"extraction": {"tool_output_cap_chars": 4000}})).is_err());
     }
 
     #[test]
